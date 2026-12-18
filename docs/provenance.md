@@ -12,3 +12,6 @@ Reference projects are READ-ONLY (CLAUDE.md). Every file copied from them is lis
 Values (not files) taken from reference projects:
 - `config/safety.yaml`: altitude cap 1.5 m, ceiling margin 0.4 m, person distance 1.5 m, battery 40/30/20 %, landing profile, touchdown 0.3 m/s (gurdy4 `gurdy4_modes/config/modes.yaml`, `docs/flight_control.md` at bcc7e15); arm payload 0.08 kg, grip width 0.07 m, carry 0.08 m/s (gurdy3 `brain/fetch/catalog.py` at 10c0ea8).
 - Incident log format: adapted from gurdy4 `docs/incidents/README.md` (bcc7e15).
+- Search: the frontier idea (free cells next to unknown, nearest reachable) follows gurdy2 `gurdy_core/gurdy_core/frontier.py` (4c7d047). **Not copied**: rewritten in pure Python in `skyfetch_core/explorer.py` (no numpy, network was down), plus camera-coverage views.
+- Hexapod fetch states and failure codes follow gurdy3 `brain/fetch/machine.py` (10c0ea8): ideas only, rewritten in `skyfetch_core/ugv_fetch.py`.
+- Object sizes / masses / colours in `skyfetch_core/world_spec.py` and `skyfetch_mock/ugv.py`: gurdy3 `ros2_ws/src/gurdy_gazebo/models/small_*` and `brain/fetch/catalog.py` (10c0ea8).

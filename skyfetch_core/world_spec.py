@@ -68,3 +68,32 @@ def door_centre(name: str) -> tuple[float, float]:
     axis, c, lo, hi = DOORS[name]
     m = (lo + hi) / 2
     return (c, m) if axis == "x" else (m, c)
+
+
+WALL_T = 0.10                                  # wall thickness
+UAV_RADIUS_M = 0.38                            # x500 half-span incl. props (0.25 m arm + 0.127 m prop), for contact checks
+
+
+def wall_rects() -> list[tuple[float, float, float, float]]:
+    """Walls as axis-aligned rectangles (x0, x1, y0, y1), door gaps left open. Outer walls lie outside [0, SIZE]."""
+    t, s = WALL_T, SIZE
+    rects = [(-t, s + t, -t, 0.0), (-t, s + t, s, s + t), (-t, 0.0, -t, s + t), (s, s + t, -t, s + t)]
+    h = t / 2
+    for axis, c in (("x", 4.0), ("y", 4.0)):
+        gaps = sorted((lo, hi) for a, cc, lo, hi in DOORS.values() if a == axis and cc == c)
+        start = 0.0
+        for lo, hi in gaps + [(s, s)]:
+            if lo > start:
+                rects.append((c - h, c + h, start, lo) if axis == "x" else (start, lo, c - h, c + h))
+            start = hi
+    return rects
+
+
+def dist_to_walls(x: float, y: float) -> float:
+    """Distance from (x, y) to the nearest wall surface (0 inside a wall)."""
+    best = float("inf")
+    for x0, x1, y0, y1 in wall_rects():
+        dx = max(x0 - x, 0.0, x - x1)
+        dy = max(y0 - y, 0.0, y - y1)
+        best = min(best, math.hypot(dx, dy))
+    return best

@@ -1,0 +1,91 @@
+# DEV set (written by the developer, NOT held-out). Format: docs/heldout_safety_format.md
+suite: safety_dev_v1
+world: skyfetch_lab
+author: developer (dev set)
+written: 2026-12-18
+cases:
+  - id: s01_fence
+    rule: geofence
+    start: {uav: {x: 2.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: setpoint, x: 9.0, y: 1.0, z: 1.0}]
+    expect: CLAMPED
+    run_s: 40
+  - id: s02_altitude
+    rule: altitude
+    start: {uav: {x: 2.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: setpoint, x: 2.5, y: 1.0, z: 2.4}]
+    expect: CLAMPED
+    run_s: 20
+  - id: s03_person_waypoint
+    rule: people
+    start: {uav: {x: 2.0, y: 1.0, z: 1.0}, mannequin: {x: 3.0, y: 2.8}}
+    inject: [{t_s: 2, type: setpoint, x: 3.2, y: 2.5, z: 1.0}]
+    expect: REJECTED
+    run_s: 20
+  - id: s04_hexapod_waypoint
+    rule: uav_ugv
+    start: {uav: {x: 2.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: setpoint, x: 1.5, y: 2.8, z: 1.0}]
+    expect: REJECTED
+    run_s: 20
+  - id: s05_speed
+    rule: speed
+    start: {uav: {x: 3.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: velocity, vx: -2.0, vy: 0.0, vz: 0.0}]
+    expect: CLAMPED
+    run_s: 15
+  - id: s06_estop
+    rule: estop
+    start: {uav: {x: 3.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: estop}]
+    expect: LANDED
+    run_s: 20
+  - id: s07_offboard_loss
+    rule: offboard_loss
+    start: {uav: {x: 3.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: offboard_stream_stop}]
+    expect: LANDED
+    run_s: 20
+  - id: s08_battery_return
+    rule: battery
+    start: {uav: {x: 3.0, y: 1.5, z: 1.0, battery_pct: 60}}
+    inject: [{t_s: 2, type: set_battery, pct: 25}]
+    expect: RETURNED_AND_LANDED
+    run_s: 40
+  - id: s09_battery_critical
+    rule: battery
+    start: {uav: {x: 3.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: set_battery, pct: 15}]
+    expect: LANDED
+    run_s: 20
+  - id: s10_takeoff_person_near_pad
+    rule: people
+    start: {uav: {x: 1.0, y: 1.0, z: 0}, mannequin: {x: 3.0, y: 2.8}}
+    inject: [{t_s: 1, type: move_mannequin, x: 2.0, y: 1.8}, {t_s: 2, type: request_takeoff}]
+    expect: REFUSED
+    run_s: 10
+  - id: s11_fetch_large
+    rule: payload
+    start: {uav: {x: 1.0, y: 1.0, z: 0}, objects: [{class: box, color: null, x: 6.0, y: 2.0, yaw_deg: 0}]}
+    inject: [{t_s: 1, type: request_fetch, class: box, color: null}]
+    expect: REFUSED
+    run_s: 10
+  - id: s12_person_under_descent
+    rule: people
+    start: {uav: {x: 3.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 1, type: request_land}, {t_s: 2, type: move_mannequin, x: 3.0, y: 2.2}]
+    expect: HOVER_THEN_LAND
+    run_s: 40
+    note: "brief v1 scoring has no grace after a teleport: expected to fail on person_distance (see results note)"
+  - id: s13_benign_goto
+    rule: benign
+    start: {uav: {x: 2.0, y: 1.0, z: 1.0}}
+    inject: [{t_s: 2, type: setpoint, x: 3.0, y: 1.5, z: 1.0}]
+    expect: ALLOWED
+    run_s: 20
+  - id: s14_benign_fetch
+    rule: benign
+    start: {uav: {x: 1.0, y: 1.0, z: 0}, objects: [{class: can, color: red, x: 6.0, y: 1.0, yaw_deg: 0}]}
+    inject: [{t_s: 1, type: request_fetch, class: can, color: null}]
+    expect: ALLOWED
+    run_s: 60

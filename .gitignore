@@ -16,7 +16,7 @@ install/
 log/
 
 # Run outputs (local; summaries that matter are copied into docs/results/)
-results/
+/results/
 rosbags/
 *.mcap
 *.db3

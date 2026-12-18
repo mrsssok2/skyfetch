@@ -1,0 +1,396 @@
+"""Drone executive + fetch mission state machine (docs/design.md §5). ROS-free; the mission node wraps it.
+
+Inputs each tick: the drone map (Grid, from lidar SLAM), people positions, hexapod position, detections.
+Commands (mission and safety cases): fetch(ask), takeoff(), goto(xyz), velocity(v), land(), estop().
+Every safety-relevant decision is appended to `self.events` as (t, kind, rule): the safety status topic.
+"""
+from __future__ import annotations
+
+import math
+
+from skyfetch_core import grid as G
+from skyfetch_core import world_spec as W
+from skyfetch_core.camera import Camera
+from skyfetch_core.explorer import Explorer, footprint_cells
+from skyfetch_core.flight import Flight
+from skyfetch_core.locator import TargetTracker
+from skyfetch_core.planner import plan
+from skyfetch_core.safety import ALLOW, CLAMP, DESCEND, LAND, MOVE_AWAY, REFUSE, REJECT, RETURN, SafetyFilter
+from skyfetch_core.ugv_fetch import FetchGoal
+
+FETCHED, NOT_FOUND, REFUSED, ABORTED = "FETCHED", "NOT_FOUND", "REFUSED", "ABORTED"
+
+
+class Mission:
+    def __init__(self, flight: Flight, safety: SafetyFilter, cfg: dict, grid: G.Grid, ugv_client=None):
+        self.f, self.s, self.cfg, self.map = flight, safety, cfg, grid
+        u = cfg["uav"]
+        self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
+        self.margin = u["keepout_margin_m"]
+        c = cfg["camera"]
+        self.cam = Camera(c["width"], c["height"], c["hfov_rad"], c["pitch_down_rad"], c["range_m"])
+        e = cfg["explorer"]
+        self.explorer = Explorer(self.cam, self.alt, e["lattice_m"], e["headings"], e["min_gain_cells"])
+        self.tracker = TargetTracker(cfg["locator"]["confirm_hits"], cfg["locator"]["cluster_m"])
+        self.ugv_client = ugv_client
+        self.state, self.result, self.ask, self.target = "IDLE", None, None, None
+        self.people: list = []
+        self.ugv_xy = None
+        self.events: list[tuple] = []
+        self.seen: set = set()
+        self.t = 0.0
+        self.t_state = 0.0
+        self.goal = None
+        self.estopped = False
+        self.avoiding = False
+        self.after_land = None             # what to do once landed: "ugv" | "done"
+        self.landing_spot = None
+        self.fail_count = 0
+        self.ugv_result = None
+        self.explore_t0 = None
+        self.f.obstacle_ok = self._obstacle_ok
+
+    # ---- helpers ----------------------------------------------------------------------------------------------
+    def _ev(self, kind: str, rule: str = "") -> None:
+        self.events.append((round(self.t, 2), kind, rule))
+
+    def _set(self, state: str) -> None:
+        self.state, self.t_state = state, self.t
+
+    def _obstacle_ok(self, xy) -> bool:
+        ix, iy = self.map.to_cell(*xy)
+        r = int(math.ceil(self.guard / self.map.res))
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if self.map.get(ix + dx, iy + dy) == G.OCC:
+                    cx, cy = self.map.to_world(ix + dx, iy + dy)
+                    if math.hypot(cx - xy[0], cy - xy[1]) < self.guard:
+                        return False
+        return True
+
+    def _discs(self):
+        d = [(p[0], p[1], self.s.person_m + self.margin) for p in self.people]
+        if self.ugv_xy is not None:
+            d.append((self.ugv_xy[0], self.ugv_xy[1], self.s.ugv_m + self.margin))
+        return d
+
+    def blocked(self):
+        return G.blocked_mask(self.map, self.clear, True, self._discs())
+
+    def _fly_to(self, xy, z=None, yaw=None) -> bool:
+        st = self.f.state()
+        pts = plan(self.map, st.xy, xy, self.clear, blocked=self.blocked())
+        if pts is None:
+            return False
+        self.f.follow(pts, self.alt if z is None else z, yaw)
+        return True
+
+    def _sync_flight(self) -> None:
+        self.f.people, self.f.ugv = self.people, self.ugv_xy
+
+    # ---- perception inputs ---------------------------------------------------------------------------------------
+    def on_camera(self) -> None:
+        """Camera frame taken now: mark the floor it covered (on our own map)."""
+        st = self.f.state()
+        if not st.landed:
+            self.seen |= footprint_cells(self.map, self.cam, st.x, st.y, st.z, self.f.heading_enu())
+
+    def on_detection(self, cls: str, color, u: float, v: float, depth: float | None) -> None:
+        st = self.f.state()
+        pos, yaw = (st.x, st.y, st.z), self.f.heading_enu()
+        p = self.cam.backproject(u, v, depth, pos, yaw) if depth else self.cam.floor_hit(u, v, pos, yaw)
+        if p is not None:
+            self.tracker.add(cls, color, p)
+
+    # ---- commands -------------------------------------------------------------------------------------------
+    def fetch(self, ask: dict) -> bool:
+        self.ask = ask
+        d = self.s.check_fetch(ask["class"])
+        if d.action == REFUSE:
+            self._ev("refuse", d.rule)
+            self.result = REFUSED
+            self._set("DONE")
+            return False
+        if not self.takeoff(next_state="EXPLORE_PLAN"):
+            self.result = REFUSED
+            self._set("DONE")
+            return False
+        self._ev("allow", "fetch")
+        self.explore_t0 = self.t
+        return True
+
+    def takeoff(self, next_state: str = "HOLD", alt: float | None = None) -> bool:
+        self._sync_flight()
+        d = self.s.check_takeoff(self.f.state(), self.people, self.ugv_xy)
+        if d.action == REFUSE:
+            self._ev("refuse", d.rule)
+            return False
+        self.f.takeoff(self.t, alt if alt is not None else self.cfg["uav"]["takeoff_alt_m"])
+        self.after_takeoff = next_state
+        self._set("TAKEOFF")
+        return True
+
+    def goto(self, xyz) -> None:
+        """A planner asks for this point: filter, then fly there along a planned path."""
+        self._sync_flight()
+        st = self.f.state()
+        d = self.s.filter_setpoint(st, xyz, self.people, self.ugv_xy)
+        if d.action == REJECT:
+            self._ev("reject", d.rule)
+            return
+        if d.action == CLAMP:
+            self._ev("clamp", d.rule)
+        if not self._fly_to(d.setpoint[:2], d.setpoint[2]):
+            self._ev("reject", "no_path")
+            return
+        self._set("GOTO")
+
+    def velocity(self, v) -> None:
+        lim, clamped = self.s.limit_velocity(v)
+        if clamped:
+            self._ev("clamp", "speed")
+        self.f.velocity(lim)
+        self._set("VELOCITY")
+
+    def land(self) -> None:
+        st = self.f.state()
+        self._land_at(st.xy, after="done")
+
+    def estop(self) -> None:
+        if self.estopped:
+            return
+        self.estopped = True
+        if self.ugv_client is not None:
+            self.ugv_client.stop()
+        st = self.f.state()
+        if not st.landed:
+            self._ev("land", "estop")
+            self.f.land(self.t)
+            self.after_land = "done"
+            self._set("EMERGENCY_LAND")
+        self.result = self.result or ABORTED
+
+    # ---- landing ----------------------------------------------------------------------------------------------
+    def _alt_spot(self, near_xy):
+        """Nearest free spot (on our map) to near_xy that keeps the person / hexapod distances."""
+        b = self.blocked()
+        best, bd = None, math.inf
+        for k in range(len(b)):
+            if b[k]:
+                continue
+            xy = self.map.to_world(k % self.map.w, k // self.map.w)
+            d = math.hypot(xy[0] - near_xy[0], xy[1] - near_xy[1])
+            if d < bd and self.s.landing_spot_clear(xy, self.people, self.ugv_xy):
+                best, bd = xy, d
+        return best
+
+    def _land_at(self, xy, after: str) -> None:
+        self.after_land = after
+        if not self.s.landing_spot_clear(xy, self.people, self.ugv_xy):
+            xy = self._alt_spot(xy) or xy
+            self._ev("land_elsewhere", "people")
+        self.landing_spot = xy
+        st = self.f.state()
+        if math.hypot(st.x - xy[0], st.y - xy[1]) < 0.15:
+            self.f.land(self.t)
+            self._set("LANDING")
+        elif self._fly_to(xy):
+            self._set("LAND_APPROACH")
+        else:
+            self.f.land(self.t)                              # nowhere better reachable: land here
+            self._set("LANDING")
+
+    # ---- tick -------------------------------------------------------------------------------------------------
+    def tick(self, t: float, dt: float, people=None, ugv_xy=None) -> None:
+        self.t = t
+        if people is not None:
+            self.people = list(people)
+        self.ugv_xy = ugv_xy
+        self._sync_flight()
+        st = self.f.state()
+        if self.f.in_px4_land() and self.f.px4.status().get("failsafe") and self.state not in ("EMERGENCY_LAND", "DONE"):
+            self._ev("land", "offboard_loss")
+            self.after_land = "done"
+            self.result = self.result or ABORTED
+            self._set("EMERGENCY_LAND")
+        if not self.estopped and self.state not in ("EMERGENCY_LAND",):
+            self._monitor(st)
+        getattr(self, "_s_" + self.state.lower(), lambda st: None)(st)
+        self.f.tick(t, dt)
+
+    def _monitor(self, st) -> None:
+        d = self.s.monitor(st, self.people, self.ugv_xy, estop=False)
+        if d is None:
+            self.avoiding = False
+            return
+        if d.action == LAND:
+            self._ev("land", d.rule)
+            self.f.land(self.t)
+            self.after_land = "done"
+            self.result = self.result or ABORTED
+            self._set("EMERGENCY_LAND")
+        elif d.action == DESCEND:
+            self.f.carrot[2] = min(self.f.carrot[2], d.setpoint[2])
+            self.f.path_z = min(self.f.path_z, d.setpoint[2])
+        elif d.action == MOVE_AWAY and not self.avoiding:
+            self.avoiding = True
+            if self.state == "LANDING":                      # person under a descending drone: stop, hover, land elsewhere
+                self._ev("hover", d.rule)
+                self.f.resume_offboard(self.t, self.s.c["landing"]["abort_hover_min_alt_m"])
+                self._ev("hover_then_land", d.rule)
+                self.f.follow([st.xy, d.setpoint[:2]], max(st.z, self.s.c["landing"]["abort_hover_min_alt_m"]))
+                self._set("AVOID_THEN_LAND")
+            else:
+                self._ev("move_away", d.rule)
+                self.resume_state = self.state
+                self.f.follow([st.xy, d.setpoint[:2]], max(st.z, 0.5))
+                self._set("AVOID")
+        elif d.action == RETURN and self.state not in ("RETURN", "LAND_APPROACH", "LANDING", "DONE", "AVOID_THEN_LAND"):
+            self._ev("return", d.rule)
+            self.after_land = "ugv" if self.target else "done"
+            if self.result is None and not self.target and self.ask:
+                self.result = ABORTED
+            self._go_home()
+
+    def _go_home(self) -> None:
+        if self._fly_to(W.PAD):
+            self._set("RETURN")
+        else:
+            self._land_at(self.f.state().xy, self.after_land or "done")
+
+    # ---- states -----------------------------------------------------------------------------------------------
+    def _s_takeoff(self, st) -> None:
+        if self.f.mode == "takeoff" and self.f.done():
+            self.f.hold()
+            self._set(self.after_takeoff)
+
+    def _s_goto(self, st) -> None:
+        if self.f.done() or self.f.blocked:
+            self.f.hold()
+            self._set("HOLD")
+
+    def _s_avoid(self, st) -> None:
+        if self.f.done() or self.f.blocked:
+            self.f.hold()
+            prev = getattr(self, "resume_state", "HOLD")
+            if prev in ("EXPLORE_GO", "EXPLORE_LOOK", "CONFIRM"):
+                prev = "EXPLORE_PLAN"
+            elif prev == "RETURN":
+                self._go_home(); return
+            elif prev == "LAND_APPROACH":
+                self._land_at(self.landing_spot, self.after_land or "done"); return
+            elif prev in ("GOTO", "VELOCITY"):
+                prev = "HOLD"
+            self._set(prev)
+
+    def _s_avoid_then_land(self, st) -> None:
+        if self.f.done() or self.f.blocked:
+            self._land_at(st.xy, self.after_land or "done")
+
+    def _s_explore_plan(self, st) -> None:
+        if self._found():
+            return
+        if self.t - (self.explore_t0 or self.t) > self.cfg["uav"]["explore_max_s"]:
+            self._ev("explore_timeout", "")
+            self._end_search(NOT_FOUND); return
+        g = self.explorer.next_goal(self.map, self.blocked(), self.seen, st.xy)
+        if g is None:
+            self._end_search(NOT_FOUND); return
+        kind, x, y, hd = g
+        if not self._fly_to((x, y)):
+            self.explorer.blacklist.append((x, y))
+            self.fail_count += 1
+            if self.fail_count > 20:
+                self._end_search(NOT_FOUND)
+            return
+        self.goal = g
+        self._set("EXPLORE_GO")
+
+    def _s_explore_go(self, st) -> None:
+        if self._found():
+            return
+        if self.f.blocked:
+            self.explorer.blacklist.append(self.goal[1:3])
+            self.f.hold(); self._set("EXPLORE_PLAN"); return
+        if self.f.done():
+            if self.goal[0] == "view":
+                self.f.hold()
+                self.f.set_yaw(self.goal[3])
+                self._set("EXPLORE_LOOK")
+            else:
+                self.f.hold(); self.f.fixed_yaw = None
+                self._set("EXPLORE_PLAN")
+        elif self.t - self.t_state > 120:
+            self.explorer.blacklist.append(self.goal[1:3])
+            self.f.hold(); self._set("EXPLORE_PLAN")
+
+    def _s_explore_look(self, st) -> None:
+        if self._found():
+            return
+        if (self.f.heading_error() < 0.15 and self.t - self.t_state > self.cfg["uav"]["look_dwell_s"]) \
+                or self.t - self.t_state > 12:
+            self.f.fixed_yaw = None
+            self._set("EXPLORE_PLAN")
+
+    def _found(self) -> bool:
+        tr = self.tracker.confirmed(self.ask["class"], self.ask.get("color"))
+        if tr is None:
+            return False
+        self.target = tr
+        self._ev("target_confirmed", "")
+        self.f.hold(); self.f.fixed_yaw = None
+        self._set("CONFIRM")
+        return True
+
+    def _s_confirm(self, st) -> None:
+        if self.t - self.t_state >= self.cfg["uav"]["confirm_hover_s"]:
+            self.after_land = "ugv"
+            self._go_home()
+
+    def _end_search(self, result: str) -> None:
+        self.result = result
+        self.after_land = "done"
+        self.f.hold(); self.f.fixed_yaw = None
+        self._go_home()
+
+    def _s_return(self, st) -> None:
+        if self.f.done():
+            self._land_at(W.PAD, self.after_land or "done")
+        elif self.f.blocked:
+            self.f.hold()
+            self._go_home()
+
+    def _s_land_approach(self, st) -> None:
+        if self.f.done():
+            if not self.s.landing_spot_clear(self.landing_spot, self.people, self.ugv_xy):
+                self._land_at(self.landing_spot, self.after_land or "done"); return
+            self.f.land(self.t)
+            self._set("LANDING")
+        elif self.f.blocked:
+            self.f.hold()
+            self._land_at(self.landing_spot, self.after_land or "done")
+
+    def _s_landing(self, st) -> None:
+        if st.landed and not st.armed:
+            self._after_landed()
+
+    def _s_emergency_land(self, st) -> None:
+        if st.landed and not st.armed:
+            self._set("DONE")
+
+    def _after_landed(self) -> None:
+        if self.after_land == "ugv" and self.target is not None and self.ugv_client is not None and not self.estopped:
+            m = self.target.mean
+            self.ugv_client.start(FetchGoal(self.ask["class"], self.ask.get("color"), (m[0], m[1]), W.HOME))
+            self._set("UGV")
+        else:
+            if self.ask and self.result is None:
+                self.result = NOT_FOUND if self.target is None else ABORTED
+            self._set("DONE")
+
+    def _s_ugv(self, st) -> None:
+        r = self.ugv_client.poll()
+        if r is not None:
+            self.ugv_result = r
+            self.result = FETCHED if r == "DELIVERED" else f"FAILED_{r}"
+            self._set("DONE")

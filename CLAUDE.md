@@ -94,7 +94,16 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - `docs/provenance.md` (detector sha256).
   - Held-out format briefs + `heldout/PINS.sha256` + `tests/test_heldout_pins.py`, and the checker `scripts/check_heldout.py` (prints rule + id only).
   - `skyfetch_core/world_spec.py` (the world layout of design.md §9.1).
-  - 35 host tests pass. Next: S1 plan (core logic + mocks), shown before building.
+  - 35 host tests pass.
+- 2026-12-18 held-out suites committed by the independent author: mission_v1 (0e925e2), safety_v1 (6f535d5). Pin tests pass. Never opened by Claude.
+- 2026-12-18 S1 done (MOCK only, no Docker / Gazebo / GPU; `docs/results/2026-12-18_s1_mock_dev.md`):
+  - `skyfetch_core`: frames, safety filter, PX4 mock, flight sequencer, planner, explorer, camera + locator, mission, ugv_fetch, scoring. `skyfetch_mock` + `scripts/run_mock.py`.
+  - Mission dev 3/3; safety dev 13/14. s12 fails on brief v1 scoring: a teleported person counts with no grace (R12).
+  - Flag `ugv_local_search` (default off).
+  - 81 host tests in ~12 s.
+  - INC-2026-12-18-01: grasp attempts were counted twice.
+  - Open user decisions: (1) brief v2 grace window + MOVED_AWAY outcome (R12); (2) 1.0 m doors vs the x500's ~0.38 m half-span (R11).
+  - Next: S2 plan (Docker + PX4 SITL smoke + RAM/RTF), shown before building.
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

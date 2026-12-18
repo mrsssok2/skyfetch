@@ -1,0 +1,39 @@
+# Mission / behaviour parameters (NOT safety thresholds: those live only in config/safety.yaml).
+uav:
+  takeoff_alt_m: 1.0
+  cruise_alt_m: 1.0
+  cruise_speed_mps: 0.5
+  setpoint_rate_hz: 20
+  wall_clearance_m: 0.45       # planner clearance from occupied cell centres (x500 half-span 0.38 m + margin)
+  obstacle_guard_m: 0.40       # carrot never closer than this to a known occupied cell centre
+  keepout_margin_m: 0.15       # planner keep-out = safety distance + this
+  arrive_tol_m: 0.15
+  look_dwell_s: 1.0
+  confirm_hover_s: 1.0
+  explore_max_s: 1500
+  offboard_warmup_setpoints: 10
+camera:
+  width: 320
+  height: 240
+  hfov_rad: 1.047
+  pitch_down_rad: 0.6
+  range_m: 4.0
+  rate_hz: 2
+locator:
+  confirm_hits: 3
+  cluster_m: 0.3
+explorer:
+  lattice_m: 0.8
+  headings: 8
+  min_gain_cells: 12
+ugv:
+  speed_mps: 0.10              # gurdy2 policy, Nav2 limit 0.15; measured typical ~0.1
+  carry_speed_mps: 0.08        # = safety.yaml payload.ugv_carry_max_mps
+  clearance_m: 0.35
+  person_keepout_m: 0.6        # hexapod body + person, contact avoidance
+  standoff_m: 0.5
+  align_tol_m: 0.3             # object must be within this of the reported pose for the wrist camera to find it
+  max_align_tries: 3
+  max_grasp_tries: 3
+mission:
+  time_budget_s: 2400

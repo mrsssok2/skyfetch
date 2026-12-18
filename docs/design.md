@@ -84,6 +84,7 @@ Status: **design only**. Nothing has been built, run in Docker, or run in Gazebo
                                                                           └─ arm (MoveIt / joint goals)    │
 ```
 Packages: `skyfetch_core/` at the repo root (pure Python, no ROS, unit-tested: flags, config, world spec, held-out checker; later frames, safety, state machines, geometry, frontier). ROS 2 Python packages in `ros2_ws/src/`: `skyfetch_interfaces`, `skyfetch_uav`, `skyfetch_ugv`, `skyfetch_mission`, `skyfetch_bringup` (world, launch, bridge yaml), `skyfetch_mock`.
+S1 mock: `skyfetch_mock/` (kinematic world, sensors, hexapod port) + `scripts/run_mock.py SUITE` (prints ids and scores only). Speed caps are also PX4 params (`MPC_XY_VEL_MAX`, `MPC_Z_VEL_MAX_UP/_DN`) so PX4 enforces them too.
 
 ### 4.1 Mapping choice
 - Default: the drone flies at a constant 1.0 m with a forward 2D lidar (a `gz_x500` variant with a lidar, or PX4's `gz_x500_lidar_2d`), and slam_toolbox builds `/uav/map`. This reuses gurdy2's slam_toolbox config.
@@ -118,7 +119,7 @@ Fallback without depth: intersect the camera ray with the floor plane z=0.
 
 ## 5. Mission state machine
 Drone (`mission_manager` + `uav_flight`):
-`IDLE → PREFLIGHT (params, EKF ok, battery ≥ 40 %, lock held) → ARM_OFFBOARD (≥ 10 setpoints first) → TAKEOFF (1.0 m) → EXPLORE (frontier goals, detector on) → CONFIRM_TARGET (hover, N frames) → HANDOFF (send FetchObject, wait for accept ≤ 10 s sim) → RETURN_TO_PAD → LAND (descent profile from gurdy4: −0.3 m/s to 0.15 m, then −0.12 m/s) → DISARM → DONE_AIR`
+`IDLE → PREFLIGHT (params, EKF ok, battery ≥ 40 %, lock held) → ARM_OFFBOARD (≥ 10 setpoints first) → TAKEOFF (1.0 m) → EXPLORE (frontier goals, detector on) → CONFIRM_TARGET (hover, N frames) → HANDOFF (send FetchObject, wait for accept ≤ 10 s sim) → RETURN_TO_PAD → LAND (PX4 land mode `NAV_LAND`, `MPC_LAND_SPEED` 0.25 m/s, auto-disarm after landing; S1 decision, replaces the gurdy4 offboard descent profile) → DISARM → DONE_AIR`
 - No target after full coverage or the time budget: `RETURN_TO_PAD → LAND`, mission result `NOT_FOUND`.
 - From any airborne state: e-stop, battery ≤ 20 %, offboard loss, or EKF loss → `EMERGENCY_LAND` (PX4 `NAV_LAND` at the current xy, motors stop only on the ground). Battery ≤ 30 % → `RETURN_TO_PAD`.
 - A person (mannequin) within 1.5 m of a planned waypoint makes the planner reject that waypoint. A person under the drone during descent → hover at ≥ 0.30 m and pick an alternative spot (gurdy4 idea, flag `landing_abort_hover`).
@@ -261,6 +262,8 @@ Each stage gets its own plan, approved by the user, before it is built.
 | R8 | Grasp reliability (gurdy3: 10/15 full fetch) caps mission success | report per-phase success. Choose targets with the best grasp record (can, extinguisher) for the baseline |
 | R9 | 8 GB RAM, plus other projects' jobs | GPU lock. RAM check before start (refuse below 3 GiB free, gurdy4 idea) |
 | R10 | Detector weights are not in git (AGPL, gitignored) | local copy + sha256 in provenance.md. A test checks that the file is git-ignored |
+| R11 | x500 half-span ~0.38 m (0.25 m arm + 0.127 m prop) vs 1.0 m doors: ~0.12 m margin per side. The world is frozen by the committed mission_v1 suite | planner clearance 0.45 m (mock: doors passable only through their centre 0.2 m). Gazebo S3 measures position-hold error in doors before anything else. Wider doors only in a new world + new suite (user decision) |
+| R12 | Safety brief v1 counts a teleported person within 1.5 m as a never-event with no grace, so such cases cannot pass even when the drone reacts correctly (MOCK s12) | report as failures for safety_v1. Propose a grace window + a MOVED_AWAY outcome for brief v2 (user decision) |
 
 ## 12. User decisions (2026-12-18)
 1. PX4 **v1.17.0** (px4_msgs `release/1.17`).

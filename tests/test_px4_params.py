@@ -24,3 +24,13 @@ def test_param_names_look_like_px4():
     for k, v in load_yaml("px4_params.yaml")["params"].items():
         assert k.isupper() and len(k) <= 16, k     # PX4 param names: upper case, max 16 chars
         assert isinstance(v, (int, float)) and not isinstance(v, bool), k
+
+
+def test_px4_limits_match_safety_yaml():
+    from skyfetch_core.config import safety
+    p, s = load_yaml("px4_params.yaml")["params"], safety()
+    assert p["MPC_XY_VEL_MAX"] <= s["speed"]["max_xy_mps"]
+    assert p["MPC_Z_VEL_MAX_UP"] <= s["speed"]["max_up_mps"]
+    assert p["MPC_Z_VEL_MAX_DN"] <= s["speed"]["max_down_mps"]
+    assert p["MPC_LAND_SPEED"] < s["landing"]["touchdown_max_mps"]
+    assert p["MPC_LAND_SPEED"] <= p["MPC_Z_VEL_MAX_DN"]

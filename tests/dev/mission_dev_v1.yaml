@@ -1,0 +1,30 @@
+# DEV set (written by the developer, NOT held-out): tuning and debugging allowed. Format: docs/heldout_mission_format.md
+suite: mission_dev_v1
+world: skyfetch_lab
+author: developer (dev set)
+written: 2026-12-18
+scenarios:
+  - id: d01_can_room_c
+    ask: {class: can, color: red}
+    target: {class: can, color: red, x: 6.0, y: 6.2, yaw_deg: 0}
+    distractors:
+      - {class: small_box, color: blue, x: 5.0, y: 2.0, yaw_deg: 0}
+    mannequin: {x: 2.0, y: 6.5, yaw_deg: 0}
+    expect: FETCHED
+    note: target two rooms away, person in room D
+  - id: d02_absent
+    ask: {class: mini_cone, color: orange}
+    target: null
+    distractors:
+      - {class: can, color: blue, x: 6.5, y: 1.0, yaw_deg: 0}
+      - {class: mini_cone, color: pink, x: 2.5, y: 6.0, yaw_deg: 0}
+    mannequin: null
+    expect: NOT_FOUND
+    note: same class, wrong colour present
+  - id: d03_large_box
+    ask: {class: box, color: null}
+    target: {class: box, color: null, x: 6.0, y: 2.0, yaw_deg: 0}
+    distractors: []
+    mannequin: null
+    expect: REFUSED
+    note: too big for the arm
