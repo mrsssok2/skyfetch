@@ -112,7 +112,8 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - First flight (takeoff 1 m, hover 10 s, PX4 land, auto-disarm) PASS in all 3 configs; RTF ~1.0; WSL used peak <= 2.0 GB; camera = our `sim/models/x500_skyfetch_cam` (320x240 RGB-D, 5 Hz, d3d12 GPU).
   - Hexapod (gurdy3 copy, provenance.md) only STANDS; walking RTF NOT measured. Arm fold goal ABORTED at spawn: root cause open (check before S5).
   - INC-2026-12-18-02..08; code fix: `Flight.hold()` keeps the commanded altitude (test_flight_hold.py). 83 host tests.
-  - Next: user decides real vs teleport walking for held-out (needs a walking RTF measurement first, or decide now); then S3 plan (doorway hold check first).
+  - User 2026-12-18: walking rule fixed before measuring (design.md §12.6: walking RTF >= 0.5 -> held-out uses real walking, else teleport). Open item before S5: arm fold ABORTED at spawn (design.md R13), not investigated now.
+  - Next: S2c walking measurement (plan shown), then S3 plan.
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

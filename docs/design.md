@@ -264,6 +264,7 @@ Each stage gets its own plan, approved by the user, before it is built.
 | R10 | Detector weights are not in git (AGPL, gitignored) | local copy + sha256 in provenance.md. A test checks that the file is git-ignored |
 | R11 | x500 half-span ~0.38 m (0.25 m arm + 0.127 m prop) vs 1.0 m doors: ~0.12 m margin per side. The world is frozen by the committed mission_v1 suite | planner clearance 0.45 m. **S3 step 1 (user 2026-12-18):** measure doorway position hold (margin, max deviation, contact). If too tight, STOP and ask before any world change |
 | R12 | Safety brief v1 counts a teleported person within 1.5 m as a never-event with no grace, so such cases cannot pass even when the drone reacts correctly (MOCK s12) | user 2026-12-18: v1 unchanged, failures reported with their root cause. v2 proposal in `docs/proposals/safety_brief_v2_grace.md` |
+| R13 | Arm fold goal at hexapod spawn ends ABORTED (`goal_time_tolerance` exceeded ~1.0 s) in S2; SUCCEEDED in gurdy3's logs. Root cause open | **Open item before S5** (user 2026-12-18): investigate later, not now. Grasping depends on it |
 
 ## 12. User decisions (2026-12-18)
 1. PX4 **v1.17.0** (px4_msgs `release/1.17`).
@@ -274,3 +275,7 @@ Each stage gets its own plan, approved by the user, before it is built.
 3. Teleport walking for tests that are not about walking; the drone lands before the hexapod walks. Whether the held-out runs use real walking is decided after S2's RTF measurement, and written here before the held-out suite is committed.
 4. Drone–hexapod distance 1.5 m (`config/safety.yaml: uav_ugv_min_distance_m`).
 5. Held-out suites are written by an independent author from the format briefs, committed alone with sha256 pins. I never open them.
+6. **Walking rule for the held-out mission runs** (user, 2026-12-18, fixed BEFORE the walking measurement):
+   - Measurement (S2c): the hexapod walks with gurdy2's selected policy (`terrain_dr2_15M`) at 0.10 m/s for 30 s sim while the drone hovers with its camera on, in one container. RTF = sim s / wall s over the walking window (2 s samples on /clock).
+   - If walking RTF mean >= 0.5: the held-out mission runs use **real walking**. If lower: **teleport walking**.
+   - Result and the decision that follows: (filled in after S2c, from the measured number only).
