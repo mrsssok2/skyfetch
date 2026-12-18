@@ -2,7 +2,7 @@
 
 Adapted from gurdy3 ros2_ws/src/gurdy_gazebo/launch/sim.launch.py (10c0ea8): controllers_params / arm_controllers /
 folded_goal_cmd copied verbatim except that the arm controller yaml comes from this package; no gz start, no bridge
-except none (sensors stay unbridged = lazy). Args: world (default 'default'), x, y, yaw, arm (true), sensors (false).
+except none (sensors stay unbridged = lazy). Args: world (default 'default'), x, y, yaw, arm (true), sensors (false), world_systems (true).
 """
 import os
 import tempfile
@@ -74,9 +74,26 @@ def folded_goal_cmd(arm_cfg: dict) -> list:                  # verbatim from gur
             "control_msgs/action/FollowJointTrajectory", goal]
 
 
+WORLD_SYSTEM_FILES = ("gz-sim-sensors-system", "gz-sim-imu-system")
+
+
+def strip_world_systems(urdf: str) -> str:
+    """Remove the model's own Sensors / Imu system plugins (the sensors themselves stay). PX4's server.config already
+    loads both for the whole world; a second Sensors system starts a second render thread and Ogre aborts on a
+    duplicate material (INC-2026-12-18-09)."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(urdf)
+    for gz in root.findall("gazebo"):
+        for pl in list(gz.findall("plugin")):
+            if pl.get("filename") in WORLD_SYSTEM_FILES:
+                gz.remove(pl)
+    return ET.tostring(root, encoding="unicode")
+
+
 def _setup(context):
     arm = LaunchConfiguration("arm").perform(context).lower() == "true"
     sensors = LaunchConfiguration("sensors").perform(context).lower() == "true"
+    world_systems = LaunchConfiguration("world_systems").perform(context).lower() == "true"
     world = LaunchConfiguration("world").perform(context)
     x, y, yaw = (LaunchConfiguration(k).perform(context) for k in ("x", "y", "yaw"))
     desc_share = get_package_share_directory("gurdy_description")
@@ -97,6 +114,8 @@ def _setup(context):
                   "initial_q": " ".join(f"{v:.6f}" for v in q0), "fixed_base": "false", "base_z": str(base_z),
                   "sensors": str(sensors).lower(), "lidar": "false"},
     ).toxml()
+    if world_systems:
+        urdf = strip_world_systems(urdf)
     rsp = Node(package="robot_state_publisher", executable="robot_state_publisher",
                parameters=[{"robot_description": urdf, "use_sim_time": True}], output="screen")
     spawn = Node(package="ros_gz_sim", executable="create", output="screen",
@@ -125,5 +144,7 @@ def generate_launch_description():
         DeclareLaunchArgument("yaw", default_value="0.0"),
         DeclareLaunchArgument("arm", default_value="true"),
         DeclareLaunchArgument("sensors", default_value="false"),
+        # true = the world (PX4 server.config) already loads the Sensors + Imu systems: do not add the model's own
+        DeclareLaunchArgument("world_systems", default_value="true"),
         OpaqueFunction(function=_setup),
     ])

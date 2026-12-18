@@ -113,7 +113,12 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - Hexapod (gurdy3 copy, provenance.md) only STANDS; walking RTF NOT measured. Arm fold goal ABORTED at spawn: root cause open (check before S5).
   - INC-2026-12-18-02..08; code fix: `Flight.hold()` keeps the commanded altitude (test_flight_hold.py). 83 host tests.
   - User 2026-12-18: walking rule fixed before measuring (design.md §12.6: walking RTF >= 0.5 -> held-out uses real walking, else teleport). Open item before S5: arm fold ABORTED at spawn (design.md R13), not investigated now.
-  - Next: S2c walking measurement (plan shown), then S3 plan.
+- 2026-12-18 S2c done (GAZEBO, n=1 valid run; `docs/results/2026-12-18_s2c_walking_rtf.md`):
+  - Hexapod walks with gurdy2's `terrain_dr2_15M` (gurdy3 policy_node, copied; model git-ignored) while the drone hovers with its camera: 2.81 m in 30 s (-5.8 %), 0 falls; drone PASS.
+  - **Walking RTF 0.418 < 0.5 → held-out mission runs use TELEPORT walking** (design.md §12.6, rule fixed before the run).
+  - The hexapod needs **1 ms physics** (`sim/worlds/default_1ms.sdf`); at PX4's 4 ms it does not walk (INC-11). Standing RTF at 1 ms is also 0.42.
+  - Hexapod with sensors:=true in PX4's world: strip its own Sensors/Imu plugins (`world_systems:=true`, INC-09).
+  - Next: S3 plan (doorway position-hold check first).
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

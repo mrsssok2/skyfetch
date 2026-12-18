@@ -252,7 +252,7 @@ Each stage gets its own plan, approved by the user, before it is built.
 ## 11. Risks
 | # | Risk | Mitigation |
 |---|---|---|
-| R1 | RTF too low with PX4 lockstep + two robots + cameras (WSL, 12 CPUs shared) | S2 measured RTF ~1.0 for drone + STANDING hexapod + 320x240 camera (n=1 run per config). Walking (RL policy + gait) NOT measured yet. Teleport walk, phase split, low sensor rates (§7) |
+| R1 | RTF too low with PX4 lockstep + two robots + cameras (WSL, 12 CPUs shared) | S2: RTF ~1.0 at PX4's 4 ms step (drone + standing hexapod + camera). S2c: at the 1 ms step the hexapod needs, RTF 0.42 standing and walking (n=1). Held-out uses teleport walking (§12.6). A full mission at 1 ms runs at ~0.4x real time |
 | R2 | PX4 Harmonic install inside the gurdy2 image conflicts (gz version, deps) | try the .deb first, then a source build. Never touch the base image. Fallback: ask the user before pulling any PX4 image |
 | R3 | Detector trained on ground-level views misses small objects (6–12 cm) seen from 1 m above with a 320x240 camera (~10–20 px) | measure in S4. Fly lower when searching (0.8 m), use a forward-tilted camera, bigger targets, or a top-down synthetic dataset trained off-laptop |
 | R4 | The drone map at 1 m height misses low obstacles, so the hexapod's path is wrong | hexapod local costmap from its own depth camera. Layered global costmap |
@@ -278,4 +278,6 @@ Each stage gets its own plan, approved by the user, before it is built.
 6. **Walking rule for the held-out mission runs** (user, 2026-12-18, fixed BEFORE the walking measurement):
    - Measurement (S2c): the hexapod walks with gurdy2's selected policy (`terrain_dr2_15M`) at 0.10 m/s for 30 s sim while the drone hovers with its camera on, in one container. RTF = sim s / wall s over the walking window (2 s samples on /clock).
    - If walking RTF mean >= 0.5: the held-out mission runs use **real walking**. If lower: **teleport walking**.
-   - Result and the decision that follows: (filled in after S2c, from the measured number only).
+   - **Result (S2c, 2026-12-18, n = 1 run, `docs/results/2026-12-18_s2c_walking_rtf.md`):** walking RTF mean **0.418** (min 0.227, max 0.553, 35 samples) with 1 ms physics, drone hovering with its camera on. The hexapod walked 2.81 m in 30 s (0.094 m/s), no fall.
+   - **Decision by the rule: 0.418 < 0.5 → the held-out mission runs use TELEPORT walking.** Real walking stays in the dev / S5 walking checks only.
+   - Physics step: every world with the walking hexapod steps at **0.001 s** (INC-2026-12-18-11: at PX4's 0.004 s the policy does not walk). Standing RTF at 1 ms was also 0.42, so the step itself, not walking, sets the cost.

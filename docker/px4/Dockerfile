@@ -54,6 +54,11 @@ RUN chown -R ubuntu:ubuntu /opt/px4 /opt/px4_ws
 COPY entrypoint.sh /skyfetch_entrypoint.sh
 RUN chmod +x /skyfetch_entrypoint.sh
 
+# S2c: onnxruntime for the hexapod walking policy (gurdy3's pin); numpy kept at the base version (INC-2026-12-18-02)
+RUN echo "numpy==$(python3 -c 'import numpy; print(numpy.__version__)')" > /tmp/pip_constraints.txt \
+ && pip3 install --no-cache-dir --break-system-packages -c /tmp/pip_constraints.txt onnxruntime==1.20.1 \
+ && python3 -c "import onnxruntime, numpy; print('onnxruntime', onnxruntime.__version__, 'numpy', numpy.__version__)"
+
 USER ubuntu
 WORKDIR /home/ubuntu/skyfetch
 ENTRYPOINT ["/skyfetch_entrypoint.sh"]

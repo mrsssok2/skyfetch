@@ -56,6 +56,8 @@ class FirstFlight(Node):
         self.phase, self.t_phase = p, self.now()
         self.res["phases"].append((p, round(self.t_phase, 2), round(time.time() - self.wall0, 1)))
         self.get_logger().info(f"phase {p}")
+        with open(self.a.out + ".phase", "w") as fh:          # read by scripts/s2_walk.py (S2c)
+            fh.write(p)
 
     def finish(self, ok_reasons):
         self.done = True

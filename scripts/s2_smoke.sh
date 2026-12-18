@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # S2 smoke: headless gz + PX4 SITL x500 (standalone) + uXRCE agent + our first-flight node, in ONE container, under the
 # shared lock for the whole run. Measures RAM (WSL, container, per process) and RTF.
-#   scripts/s2_smoke.sh [CONFIG]     CONFIG = drone (default) | drone_hexapod | drone_hexapod_cam
+#   scripts/s2_smoke.sh [CONFIG]     CONFIG = drone (default) | drone_hexapod | drone_hexapod_cam | walk
+#   walk (S2c) = drone_hexapod_cam + hexapod IMU + walking policy; the hexapod walks 0.10 m/s for 30 s while the drone hovers
 # Output: results/s2/smoke_<config>_<ts>/
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,7 +17,7 @@ cin=/home/ubuntu/skyfetch/$out                                    # same folder 
 # drone_hexapod_cam: our x500_skyfetch_cam (320x240 RGB-D, 5 Hz) spawned by us; PX4 attaches to it (PX4_GZ_MODEL_NAME)
 # and the container gets the WSL GPU (d3d12, as gurdy2 measured) for camera rendering.
 MODEL=gz_x500; GZ_MODEL=x500_0; GPU_ARGS=()
-if [ "$CONFIG" = drone_hexapod_cam ]; then
+if [ "$CONFIG" = drone_hexapod_cam ] || [ "$CONFIG" = walk ]; then
   GZ_MODEL=x500_cam_0
   GPU_ARGS=(--device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e GALLIUM_DRIVER=d3d12 -e MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA
             -e LD_LIBRARY_PATH=/usr/lib/wsl/lib)
@@ -46,14 +47,30 @@ if [ "$CONFIG" != drone ]; then
   dx "bash /home/ubuntu/skyfetch/scripts/s2_spawn_hexapod.sh $cin build" || { echo "workspace build failed"; exit 4; }
 fi
 t0=$(date +%s)
-dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --headless-rendering /opt/px4/Tools/simulation/gz/worlds/default.sdf > $cin/gz.log 2>&1"
+WORLD_SDF=/opt/px4/Tools/simulation/gz/worlds/default.sdf
+[ "$CONFIG" = walk ] && WORLD_SDF=/home/ubuntu/skyfetch/sim/worlds/default_1ms.sdf    # 1 ms physics for the hexapod (S2c)
+[ -n "${S2_WORLD_SDF:-}" ] && WORLD_SDF=$S2_WORLD_SDF
+echo "world: $WORLD_SDF" | tee "$out/world.txt"
+dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --headless-rendering $WORLD_SDF > $cin/gz.log 2>&1"
 for i in $(seq 60); do dx "gz topic -l 2>/dev/null | grep -q /world/default/clock" && break; sleep 1; done
 echo "gz up after $(( $(date +%s) - t0 )) s"
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/default/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      --ros-args -r /world/default/clock:=/clock > $cin/bridge.log 2>&1"
 
 if [ "$CONFIG" != drone ]; then
-  dx "bash /home/ubuntu/skyfetch/scripts/s2_spawn_hexapod.sh $cin" || { echo "hexapod spawn failed"; exit 4; }
+  SENS=false; [ "$CONFIG" = walk ] && SENS=true
+  dx "SENSORS=$SENS bash /home/ubuntu/skyfetch/scripts/s2_spawn_hexapod.sh $cin" || { echo "hexapod spawn failed"; exit 4; }
+fi
+if [ "$CONFIG" = walk ]; then
+  dxd "ros2 run ros_gz_bridge parameter_bridge /imu@sensor_msgs/msg/Imu[gz.msgs.IMU \
+       /model/gurdy/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry --ros-args -r /model/gurdy/odometry:=/odom/ground_truth \
+       > $cin/bridge_ugv.log 2>&1"
+  dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH \
+       && ros2 run gurdy_policy policy_node --ros-args -p model:=/home/ubuntu/skyfetch/models/policy/terrain_dr2_15M.onnx \
+       > $cin/policy.log 2>&1"
+  for i in $(seq 60); do grep -q "policy node: mode=" "$out/policy.log" 2>/dev/null && break; sleep 1; done
+  grep -q "policy node: mode=" "$out/policy.log" || { echo "policy node did not start"; tail -20 "$out/policy.log"; exit 4; }
+  head -3 "$out/policy.log"
 fi
 
 ATTACH=""
@@ -84,9 +101,19 @@ if [ "$GZ_MODEL" != x500_0 ]; then         # a camera renders only with a subscr
   ( for i in $(seq 60); do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader,nounits \
       | awk -v t="$(date +%s)" '{print t", "$0}' >> "$out/gpu.csv"; sleep 2; done ) &
 fi
+HOVER=10; [ "$CONFIG" = walk ] && HOVER=60
+if [ "$CONFIG" = walk ]; then
+  dxd "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && timeout 400 python3 scripts/s2_walk.py $cin/walk.json $cin/flight.json \
+       > $cin/walk.log 2>&1"
+fi
 set +e
-dx "cd /home/ubuntu/skyfetch && timeout 400 python3 scripts/s2_first_flight.py $cin/flight.json" > "$out/flight.log" 2>&1
+dx "cd /home/ubuntu/skyfetch && timeout 400 python3 scripts/s2_first_flight.py $cin/flight.json --hover $HOVER" > "$out/flight.log" 2>&1
 rc=$?
+if [ "$CONFIG" = walk ]; then
+  for i in $(seq 120); do grep -q '^{' "$out/walk.log" 2>/dev/null && break; sleep 1; done
+  tail -1 "$out/walk.log"
+  python3 -c "import json,sys; r=json.load(open('$out/walk.json')); sys.exit(0 if r.get('complete') and not r.get('fall') else 1)" || rc=7
+fi
 set -e
 if [ "$GZ_MODEL" != x500_0 ]; then
   for i in $(seq 50); do [ -s "$out/cam_frames_40s.txt" ] && [ -s "$out/depth_frames_40s.txt" ] && break; sleep 1; done

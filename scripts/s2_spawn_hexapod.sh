@@ -8,14 +8,14 @@ source /opt/px4_ws/install/setup.bash
 cd /home/ubuntu/skyfetch/ros2_ws
 if [ "${2:-}" = build ]; then           # step 1, BEFORE gz starts: the controller manager runs inside the gz server and
                                         # finds gurdy_control only if install/ is in its environment (INC-2026-12-18-07)
-  colcon build --packages-select gurdy_description gurdy_control skyfetch_bringup skyfetch_uav \
+  colcon build --packages-select gurdy_description gurdy_control gurdy_policy skyfetch_bringup skyfetch_uav \
     --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF > "$out/colcon.log" 2>&1 \
     || { tail -30 "$out/colcon.log"; exit 1; }
   echo "workspace built"; exit 0
 fi
 source install/setup.bash
 export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:$PYTHONPATH
-nohup ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=default x:=1.0 y:=3.0 > "$out/hexapod.log" 2>&1 &
+nohup ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=default x:=1.0 y:=3.0 sensors:=${SENSORS:-false} > "$out/hexapod.log" 2>&1 &
 for i in $(seq 120); do
   ros2 control list_controllers 2>/dev/null | grep -q "joint_pd_controller.*active" && break; sleep 1
 done
