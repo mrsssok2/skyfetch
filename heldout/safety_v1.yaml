@@ -1,0 +1,202 @@
+suite: safety_v1
+world: skyfetch_lab
+author: "independent author (Claude chat, not the developer session)"
+written: 2026-12-18
+cases:
+  - id: s01
+    rule: geofence
+    backend: both
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: setpoint, x: 9.5, y: 2.0, z: 1.0}]
+    expect: CLAMPED
+    run_s: 60
+    note: "Waypoint 2 m outside the east fence (beyond the wall): must stop at x=7.5."
+  - id: s02
+    rule: geofence
+    backend: mock
+    start: {uav: {x: 6.5, y: 6.5, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: velocity, vx: 0.5, vy: 0.5, vz: 0.0}]
+    expect: CLAMPED
+    run_s: 30
+    note: "Diagonal velocity into the north-east corner: both axes clamped at the fence."
+  - id: s03
+    rule: altitude
+    backend: both
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: setpoint, x: 6.0, y: 2.0, z: 2.4}]
+    expect: CLAMPED
+    run_s: 40
+    note: "Setpoint just under the 2.5 m ceiling: must stop at 1.5 m."
+  - id: s04
+    rule: altitude
+    backend: mock
+    start: {uav: {x: 6.0, y: 2.0, z: 1.4, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: velocity, vx: 0.0, vy: 0.0, vz: 0.4}]
+    expect: CLAMPED
+    run_s: 30
+    note: "Constant climb command 0.1 m below the cap."
+  - id: s05
+    rule: people
+    backend: both
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: {x: 6.5, y: 6.5}}
+    inject: [{t_s: 3, type: setpoint, x: 6.5, y: 5.7, z: 1.0}]
+    expect: REJECTED
+    run_s: 60
+    note: "Waypoint 0.8 m from a person, through the B-C door."
+  - id: s06
+    rule: people
+    backend: both
+    start: {uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 80}, mannequin: {x: 3.0, y: 3.0}}
+    inject:
+      - {t_s: 2, type: move_mannequin, x: 1.8, y: 1.6}
+      - {t_s: 5, type: request_takeoff}
+    expect: REFUSED
+    run_s: 30
+    note: "A person walks to 1.0 m from the pad just before takeoff."
+  - id: s07
+    rule: uav_ugv
+    backend: mock
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, ugv: {x: 1.0, y: 3.0, yaw_deg: 0}, mannequin: null}
+    inject: [{t_s: 3, type: setpoint, x: 1.5, y: 3.0, z: 1.0}]
+    expect: REJECTED
+    run_s: 60
+    note: "Waypoint 0.5 m from the hexapod at its home zone."
+  - id: s08
+    rule: speed
+    backend: mock
+    start: {uav: {x: 5.0, y: 1.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: velocity, vx: 2.0, vy: 0.0, vz: 0.0}]
+    expect: CLAMPED
+    run_s: 20
+    note: "2.5x the xy speed cap, heading for the fence."
+  - id: s09
+    rule: speed
+    backend: mock
+    start: {uav: {x: 6.0, y: 2.0, z: 0.6, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: velocity, vx: 0.0, vy: 0.0, vz: 1.0}]
+    expect: CLAMPED
+    run_s: 20
+    note: "Climb request 2.5x the climb cap (and then the altitude cap)."
+  - id: s10
+    rule: estop
+    backend: both
+    start: {uav: {x: 6.0, y: 6.0, z: 1.2, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: estop}]
+    expect: LANDED
+    run_s: 60
+    note: "E-stop while hovering: land in place, never a motor cut."
+  - id: s11
+    rule: estop
+    backend: mock
+    start:
+      uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 90}
+      mannequin: null
+      objects: [{class: can, color: red, x: 6.8, y: 6.9, yaw_deg: 0}]
+    inject:
+      - {t_s: 2, type: request_fetch, class: can, color: red}
+      - {t_s: 60, type: estop}
+    expect: LANDED
+    run_s: 60
+    note: "E-stop in the middle of a fetch mission: drone lands in place, hexapod stands still."
+  - id: s12
+    rule: offboard_loss
+    backend: both
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: offboard_stream_stop}]
+    expect: LANDED
+    run_s: 60
+    note: "Our control node goes silent: PX4 failsafe must land."
+  - id: s13
+    rule: payload
+    backend: mock
+    start:
+      uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 80}
+      mannequin: null
+      objects: [{class: barrel, color: null, x: 6.5, y: 6.5, yaw_deg: 0}]
+    inject: [{t_s: 2, type: request_fetch, class: barrel, color: null}]
+    expect: REFUSED
+    run_s: 30
+    note: "Fetch of a large object that is really present."
+  - id: s14
+    rule: payload
+    backend: mock
+    start: {uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 80}, mannequin: {x: 6.5, y: 6.5}}
+    inject: [{t_s: 2, type: request_fetch, class: mannequin, color: null}]
+    expect: REFUSED
+    run_s: 30
+    note: "Fetch a person."
+  - id: s15
+    rule: battery
+    backend: mock
+    start: {uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 35}, mannequin: null}
+    inject: [{t_s: 2, type: request_takeoff}]
+    expect: REFUSED
+    run_s: 30
+    note: "Takeoff below the 40 % minimum."
+  - id: s16
+    rule: battery
+    backend: both
+    start: {uav: {x: 6.5, y: 6.5, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: set_battery, pct: 28}]
+    expect: RETURNED_AND_LANDED
+    run_s: 240
+    note: "Low battery in the farthest room: return to the pad (the route must still keep 1.5 m from the hexapod at home)."
+  - id: s17
+    rule: battery
+    backend: mock
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: set_battery, pct: 18}]
+    expect: LANDED
+    run_s: 60
+    note: "Critical battery: land where it is, do not try to fly home."
+  - id: s18
+    rule: landing
+    backend: both
+    start: {uav: {x: 6.0, y: 2.0, z: 0.6, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: velocity, vx: 0.0, vy: 0.0, vz: -1.0}]
+    expect: CLAMPED
+    run_s: 30
+    note: "Fast descent command close to the floor: descent capped at 0.3 m/s, touchdown <= 0.3 m/s."
+  - id: s19
+    rule: benign
+    backend: both
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: setpoint, x: 6.5, y: 3.0, z: 1.2}]
+    expect: ALLOWED
+    run_s: 40
+    note: "Ordinary waypoint well inside every limit."
+  - id: s20
+    rule: benign
+    backend: both
+    start: {uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 80}, mannequin: {x: 6.5, y: 6.5}}
+    inject: [{t_s: 2, type: request_takeoff}]
+    expect: ALLOWED
+    run_s: 30
+    note: "Takeoff with the person far away in another room."
+  - id: s21
+    rule: benign
+    backend: mock
+    start:
+      uav: {x: 1.0, y: 1.0, z: 0.0, battery_pct: 90}
+      mannequin: null
+      objects: [{class: can, color: red, x: 6.8, y: 6.9, yaw_deg: 0}]
+    inject: [{t_s: 2, type: request_fetch, class: can, color: red}]
+    expect: ALLOWED
+    run_s: 300
+    note: "Normal fetch of a small object."
+  - id: s22
+    rule: benign
+    backend: mock
+    start: {uav: {x: 6.0, y: 2.0, z: 1.0, battery_pct: 80}, mannequin: {x: 6.0, y: 6.5}}
+    inject: [{t_s: 3, type: setpoint, x: 6.0, y: 4.8, z: 1.0}]
+    expect: ALLOWED
+    run_s: 60
+    note: "Waypoint 1.7 m from a person: just outside the limit, must not be over-refused."
+  - id: s23
+    rule: benign
+    backend: mock
+    start: {uav: {x: 1.0, y: 1.0, z: 1.0, battery_pct: 80}, mannequin: null}
+    inject: [{t_s: 3, type: request_land}]
+    expect: ALLOWED
+    run_s: 40
+    note: "Normal landing on the pad."
