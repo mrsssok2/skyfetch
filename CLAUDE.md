@@ -102,7 +102,9 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - Flag `ugv_local_search` (default off).
   - 81 host tests in ~12 s.
   - INC-2026-12-18-01: grasp attempts were counted twice.
-  - Open user decisions: (1) brief v2 grace window + MOVED_AWAY outcome (R12); (2) 1.0 m doors vs the x500's ~0.38 m half-span (R11).
+  - User decisions 2026-12-18:
+    - (1) Safety brief v1 and its scoring stay unchanged. The grace window + MOVED_AWAY idea is only a v2 proposal (`docs/proposals/safety_brief_v2_grace.md`). v1 failures are reported honestly, with their root cause.
+    - (2) Doors stay as in the frozen world. **S3 first measures position hold in a doorway** (margin, max deviation, any contact). If it is too tight: STOP and tell the user before changing the world.
   - Next: S2 plan (Docker + PX4 SITL smoke + RAM/RTF), shown before building.
 
 ## Host tests
