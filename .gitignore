@@ -1,0 +1,31 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# Secrets: never commit (names live in .env.example)
+.env
+*.key
+
+# ROS 2 / colcon
+build/
+install/
+log/
+
+# Run outputs (local; summaries that matter are copied into docs/results/)
+results/
+rosbags/
+*.mcap
+*.db3
+
+# Model weights: never committed (det_v32_s.onnx is Ultralytics-trained = AGPL-3.0; sha256 in docs/provenance.md)
+*.onnx
+*.pt
+*.engine
+
+# OS / editor
+.DS_Store
+.vscode/

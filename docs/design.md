@@ -83,7 +83,7 @@ Status: **design only**. Nothing has been built, run in Docker, or run in Gazebo
                                                                           │  teleport_walker (flag)        │
                                                                           └─ arm (MoveIt / joint goals)    │
 ```
-Packages (ROS 2 Python, `ros2_ws/src/`): `skyfetch_interfaces`, `skyfetch_core` (pure Python: frames, safety, state machines, geometry, frontier; no ROS, unit-tested), `skyfetch_uav`, `skyfetch_ugv`, `skyfetch_mission`, `skyfetch_bringup` (world, launch, bridge yaml), `skyfetch_mock`.
+Packages: `skyfetch_core/` at the repo root (pure Python, no ROS, unit-tested: flags, config, world spec, held-out checker; later frames, safety, state machines, geometry, frontier). ROS 2 Python packages in `ros2_ws/src/`: `skyfetch_interfaces`, `skyfetch_uav`, `skyfetch_ugv`, `skyfetch_mission`, `skyfetch_bringup` (world, launch, bridge yaml), `skyfetch_mock`.
 
 ### 4.1 Mapping choice
 - Default: the drone flies at a constant 1.0 m with a forward 2D lidar (a `gz_x500` variant with a lidar, or PX4's `gz_x500_lidar_2d`), and slam_toolbox builds `/uav/map`. This reuses gurdy2's slam_toolbox config.

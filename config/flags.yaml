@@ -1,0 +1,6 @@
+# Feature flags (CLAUDE.md rule 2). Every new feature gets a flag here, DEFAULT OFF:
+#   name: false  # what it does / what "off" means
+# A default-on flag needs "ON BY DEFAULT: <user decision, date, evidence>" in its comment AND an entry in
+# tests/test_flags.py DEFAULT_ON. Code reads flags only through skyfetch_core.flags.flag("name") (unknown name = error).
+# S0: no features yet, so no flags.
+{}

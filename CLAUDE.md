@@ -85,4 +85,16 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 ## Status
 - 2026-12-18 Step 1 done: research + CLAUDE.md + docs/design.md, plan approved. User decisions: design.md §12 (PX4 v1.17.0, uav–ugv 1.5 m, teleport walk + phase split for non-walking tests, independent held-out author).
-- 2026-12-18 S0 (repo skeleton) in progress.
+- 2026-12-18 S0 done (host only, no Docker / Gazebo / GPU):
+  - `config/flags.yaml` (empty) + `tests/test_flags.py`.
+  - `config/safety.yaml` with every value pinned (`tests/test_safety_config.py`).
+  - `config/px4_params.yaml` (v1.17.0, NOT yet tried in SITL).
+  - `scripts/gpu_lock.sh`, a byte-identical copy (`tests/test_gpu_lock.py`, private lock in tests).
+  - Incident log + format test.
+  - `docs/provenance.md` (detector sha256).
+  - Held-out format briefs + `heldout/PINS.sha256` + `tests/test_heldout_pins.py`, and the checker `scripts/check_heldout.py` (prints rule + id only).
+  - `skyfetch_core/world_spec.py` (the world layout of design.md §9.1).
+  - 35 host tests pass. Next: S1 plan (core logic + mocks), shown before building.
+
+## Host tests
+`scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

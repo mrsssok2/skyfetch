@@ -1,0 +1,15 @@
+# PX4 v1.17.0 SITL parameters, applied by our start script (S2). docs/design.md §2.
+# NOT YET TRIED in SITL: S2 checks every name/value against the v1.17 parameter reference and records the result here.
+# Rule: offboard loss / e-stop must LAND, never terminate (tests/test_px4_params.py).
+px4_version: v1.17.0
+px4_msgs_branch: release/1.17
+params:
+  COM_RC_IN_MODE: 4      # no RC in SITL ("disable manual control")
+  COM_RCL_EXCEPT: 4      # bit 2 = Offboard: missing RC does not end offboard
+  NAV_DLL_ACT: 0         # no ground-station link in SITL: no action on GCS loss
+  COM_OF_LOSS_T: 1.0     # offboard stream considered lost after 1 s ...
+  COM_OBL_RC_ACT: 4      # ... then LAND (6 = Terminate is forbidden)
+  COM_ARM_WO_GPS: 1      # indoors: arm without GNSS
+  EKF2_GPS_CTRL: 0       # no GPS fusion indoors
+  EKF2_EV_CTRL: 15       # external vision: horizontal pos + vertical pos + velocity + yaw
+  EKF2_HGT_REF: 3        # height reference = vision

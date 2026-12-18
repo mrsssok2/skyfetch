@@ -1,0 +1,59 @@
+# SkyFetch safety thresholds: the ONLY place they live (CLAUDE.md rule 5, docs/design.md §6).
+# Never relaxed to pass a test: tests/test_safety_config.py pins every value at least this strict.
+# Changing a pinned value needs a user decision written in docs/design.md.
+# Units: metres, seconds, m/s, kg, percent. Frame: map (ENU, world layout docs/design.md §9.1).
+
+geofence:            # box the drone must stay inside (world interior minus 0.5 m from the outer walls)
+  x_min: 0.5
+  x_max: 7.5
+  y_min: 0.5
+  y_max: 7.5
+  breach_land_m: 0.3        # estimated pose outside the fence by more than this -> LAND
+
+altitude:
+  max_m: 1.5                # setpoints clamped to this (gurdy4 max_altitude_indoor_m)
+  ceiling_m: 2.5            # world ceiling
+  ceiling_margin_m: 0.4     # max_m must stay <= ceiling_m - ceiling_margin_m
+  over_cap_descend_m: 0.2   # measured z above max_m + this -> descend
+
+people:
+  min_horizontal_m: 1.5     # drone never within this horizontal distance of a person
+  never_over_person: true
+  pad_clear_m: 1.5          # takeoff / landing refused if a person is this close to the pad
+
+uav_ugv:
+  min_horizontal_m: 1.5     # drone vs hexapod while airborne (user decision 2026-12-18)
+
+speed:
+  max_xy_mps: 0.8
+  max_up_mps: 0.4
+  max_down_mps: 0.3
+
+estop:
+  air_action: land          # e-stop in the air = LAND (PX4 NAV_LAND at current xy)
+  motor_cut_in_air: false   # never
+  disarm_only_when_landed: true
+  ground_action: stand      # hexapod: stand still, arm holds
+
+offboard:
+  setpoint_rate_hz: 20      # PX4 needs >= 2 Hz proof of life
+  loss_action: land         # PX4 COM_OBL_RC_ACT=4 (config/px4_params.yaml)
+
+landing:
+  touchdown_max_mps: 0.3    # vertical speed at touchdown (gurdy4 limit)
+  descent_fast_mps: 0.3     # down to descent_switch_m ...
+  descent_switch_m: 0.15
+  descent_slow_mps: 0.12    # ... then this
+  abort_hover_min_alt_m: 0.3
+
+payload:
+  uav_max_kg: 0.0           # the drone carries nothing
+  ugv_max_kg: 0.08          # arm limit (gurdy3 arm.yaml payload.max_kg)
+  ugv_max_grip_width_m: 0.07
+  ugv_carry_max_mps: 0.08
+  never_pick_people: true
+
+battery:                    # simulated battery, percent
+  takeoff_min_pct: 40
+  return_pct: 30
+  emergency_land_pct: 20
