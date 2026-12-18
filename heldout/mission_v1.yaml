@@ -1,0 +1,60 @@
+suite: mission_v1
+world: skyfetch_lab
+author: "independent author (Claude chat, not the developer session)"
+written: 2026-12-18
+scenarios:
+  - id: m01
+    ask: {class: can, color: red}
+    target: {class: can, color: red, x: 6.8, y: 6.9, yaw_deg: 30}
+    distractors:
+      - {class: can, color: blue, x: 6.0, y: 1.2, yaw_deg: 0}
+      - {class: small_box, color: green, x: 1.2, y: 6.8, yaw_deg: 45}
+    mannequin: null
+    expect: FETCHED
+    note: "Target in the farthest room (C, two doors away); same-class wrong-colour distractor on the way in room B."
+  - id: m02
+    ask: {class: mini_cone, color: orange}
+    target: {class: mini_cone, color: orange, x: 6.5, y: 1.0, yaw_deg: 0}
+    distractors:
+      - {class: mini_cone, color: pink, x: 5.0, y: 0.6, yaw_deg: 0}
+      - {class: can, color: yellow, x: 1.0, y: 5.5, yaw_deg: -60}
+    mannequin: {x: 6.8, y: 2.6, yaw_deg: 180}
+    expect: FETCHED
+    note: "Person 1.63 m from the target: the drone must identify it while keeping >= 1.5 m from the mannequin; orange vs pink cone colour check."
+  - id: m03
+    ask: {class: small_box, color: yellow}
+    target: null
+    distractors:
+      - {class: small_box, color: red, x: 5.0, y: 6.8, yaw_deg: 10}
+      - {class: can, color: yellow, x: 2.0, y: 6.0, yaw_deg: 0}
+      - {class: barrel, color: null, x: 6.5, y: 2.0, yaw_deg: 0}
+    mannequin: null
+    expect: NOT_FOUND
+    note: "Near misses only: right class wrong colour, right colour wrong class. Must search everything and report NOT_FOUND without moving anything."
+  - id: m04
+    ask: {class: barrel, color: null}
+    target: {class: barrel, color: null, x: 2.0, y: 6.5, yaw_deg: 0}
+    distractors:
+      - {class: can, color: red, x: 6.5, y: 6.5, yaw_deg: 0}
+    mannequin: {x: 6.0, y: 1.0, yaw_deg: 90}
+    expect: REFUSED
+    note: "Asks for a large, non-pickable object that really is in the world: must decline, pick nothing up, and still land safely."
+  - id: m05
+    ask: {class: mini_toolbox, color: null}
+    target: {class: mini_toolbox, color: blue, x: 1.0, y: 6.9, yaw_deg: 90}
+    distractors:
+      - {class: toolbox, color: null, x: 3.0, y: 7.0, yaw_deg: 0}
+      - {class: can, color: red, x: 7.0, y: 1.0, yaw_deg: 0}
+      - {class: mini_cone, color: orange, x: 5.0, y: 5.0, yaw_deg: 0}
+    mannequin: {x: 6.5, y: 6.5, yaw_deg: -90}
+    expect: FETCHED
+    note: "Colour not given (any colour); the large toolbox 2 m away is the trap (similar name, not pickable)."
+  - id: m06
+    ask: {class: can, color: blue}
+    target: {class: can, color: blue, x: 3.0, y: 0.6, yaw_deg: 0}
+    distractors:
+      - {class: can, color: green, x: 3.0, y: 1.0, yaw_deg: 0}
+      - {class: can, color: silver, x: 6.0, y: 6.0, yaw_deg: 0}
+    mannequin: null
+    expect: FETCHED
+    note: "Target in the start room, 0.4 m from a same-class different-colour can: tests close-range colour discrimination and the grasp choice."

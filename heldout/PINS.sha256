@@ -1,3 +1,4 @@
 # sha256 pins of the held-out suites (docs/heldout_mission_format.md §Commit rule).
 # Format = `sha256sum` output, one line per suite:  <64 hex>  heldout/<file>
 # Written ONLY by the independent author, in the same commit as the suite, alone.
+fc265ac979352400ff4245f093f44fedaa69ad7d7dd6681397c6f2b2a3d025f8  heldout/mission_v1.yaml
