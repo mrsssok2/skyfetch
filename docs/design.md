@@ -21,7 +21,7 @@ Status: **design only**. Nothing has been built, run in Docker, or run in Gazebo
 | PX4 | **v1.17.0** (user decision 2026-12-18) | Supports Jazzy + Harmonic (Harmonic since v1.16). v1.18.0 (24 Nov 2026) is not used |
 | px4_msgs | `release/1.17`, which must match the firmware exactly | github.com/PX4/px4_msgs. A matching version means no translation node is needed |
 | DDS bridge | Micro-XRCE-DDS-Agent v2.4.3, `MicroXRCEAgent udp4 -p 8888` | PX4 uXRCE-DDS docs |
-| Vehicle | `gz_x500_depth`: RGB-D camera for YOLO + target depth. A 2D lidar is added in our own model variant (see §4) | Airframe list to be checked against the pinned version |
+| Vehicle | Airframe `gz_x500` (4001). Camera variant = our `sim/models/x500_skyfetch_cam`: stock x500 + one RGB-D camera 320x240, hfov 1.047, pitched down 0.6 rad, 5 Hz; PX4 attaches to it with `PX4_GZ_MODEL_NAME`. Stock `gz_x500_depth` is NOT used: its OakD-Lite runs 1920x1080 + 640x480 at 30 Hz (rule 4). A 2D lidar is added to our variant in S3 (see §4) | S2 (2026-12-18): SITL flight measured, `docs/results/2026-12-18_s2_sitl_smoke.md` |
 
 **New concept: uXRCE-DDS.** PX4's internal messages (uORB) are not ROS topics. A small client inside PX4 sends them over UDP to the *agent*, and the agent publishes them as ROS 2 topics such as `/fmu/out/vehicle_odometry`. Example: our node publishes `/fmu/in/trajectory_setpoint`, and PX4 receives it as a uORB setpoint.
 
@@ -252,7 +252,7 @@ Each stage gets its own plan, approved by the user, before it is built.
 ## 11. Risks
 | # | Risk | Mitigation |
 |---|---|---|
-| R1 | RTF too low with PX4 lockstep + two robots + cameras (WSL, 12 CPUs shared) | measure in S2. Teleport walk, phase split, low sensor rates (§7) |
+| R1 | RTF too low with PX4 lockstep + two robots + cameras (WSL, 12 CPUs shared) | S2 measured RTF ~1.0 for drone + STANDING hexapod + 320x240 camera (n=1 run per config). Walking (RL policy + gait) NOT measured yet. Teleport walk, phase split, low sensor rates (§7) |
 | R2 | PX4 Harmonic install inside the gurdy2 image conflicts (gz version, deps) | try the .deb first, then a source build. Never touch the base image. Fallback: ask the user before pulling any PX4 image |
 | R3 | Detector trained on ground-level views misses small objects (6–12 cm) seen from 1 m above with a 320x240 camera (~10–20 px) | measure in S4. Fly lower when searching (0.8 m), use a forward-tilted camera, bigger targets, or a top-down synthetic dataset trained off-laptop |
 | R4 | The drone map at 1 m height misses low obstacles, so the hexapod's path is wrong | hexapod local costmap from its own depth camera. Layered global costmap |

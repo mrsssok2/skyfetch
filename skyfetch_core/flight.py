@@ -69,9 +69,17 @@ class Flight:
         self.fixed_yaw = yaw
 
     def hold(self) -> None:
+        """Hover here. In commanded flight (takeoff / follow / hold) keep the COMMANDED altitude: done() accepts
+        +-0.08 m, so freezing the measured z would settle low (INC-2026-12-18-06). Otherwise hold the measured z."""
         st = self.state()
-        self.carrot, self.path, self.mode = [st.x, st.y, max(st.z, 0.3) if not st.landed else st.z], [], "hold"
-        self.path_z = self.carrot[2]
+        if st.landed:
+            z = st.z
+        elif self.mode in ("takeoff", "follow", "hold"):
+            z = self.path_z
+        else:
+            z = max(st.z, 0.3)
+        self.carrot, self.path, self.mode = [st.x, st.y, z], [], "hold"
+        self.path_z = z
 
     def set_yaw(self, yaw: float) -> None:
         self.fixed_yaw = yaw

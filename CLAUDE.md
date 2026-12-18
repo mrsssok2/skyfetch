@@ -106,6 +106,13 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
     - (1) Safety brief v1 and its scoring stay unchanged. The grace window + MOVED_AWAY idea is only a v2 proposal (`docs/proposals/safety_brief_v2_grace.md`). v1 failures are reported honestly, with their root cause.
     - (2) Doors stay as in the frozen world. **S3 first measures position hold in a doorway** (margin, max deviation, any contact). If it is too tight: STOP and tell the user before changing the world.
   - Next: S2 plan (Docker + PX4 SITL smoke + RAM/RTF), shown before building.
+- 2026-12-18 S2 done (GAZEBO + PX4 SITL v1.17.0 headless, n=1 clean run per config; `docs/results/2026-12-18_s2_sitl_smoke.md`):
+  - Image `skyfetch/px4:jazzy-v1.17.0` FROM gurdy2/ros:jazzy (PX4 from source, XRCE agent 2.4.3, px4_msgs release/1.17); base id unchanged.
+  - `scripts/s2_smoke.sh {drone|drone_hexapod|drone_hexapod_cam}`: one container, under the lock. PX4 standalone needs `gz_env.sh` for the gz server and `px4 -d`.
+  - First flight (takeoff 1 m, hover 10 s, PX4 land, auto-disarm) PASS in all 3 configs; RTF ~1.0; WSL used peak <= 2.0 GB; camera = our `sim/models/x500_skyfetch_cam` (320x240 RGB-D, 5 Hz, d3d12 GPU).
+  - Hexapod (gurdy3 copy, provenance.md) only STANDS; walking RTF NOT measured. Arm fold goal ABORTED at spawn: root cause open (check before S5).
+  - INC-2026-12-18-02..08; code fix: `Flight.hold()` keeps the commanded altitude (test_flight_hold.py). 83 host tests.
+  - Next: user decides real vs teleport walking for held-out (needs a walking RTF measurement first, or decide now); then S3 plan (doorway hold check first).
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
