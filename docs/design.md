@@ -1,0 +1,273 @@
+# SkyFetch — design (Step 1, 2026-12-18)
+
+Status: **design only**. Nothing has been built, run in Docker, or run in Gazebo.
+- Every number below is either measured in a reference project (with its source file) or marked **ESTIMATE** / **UNKNOWN**.
+- Sources: committed files of gurdy2 (4c7d047), gurdy3 (10c0ea8) and gurdy4 (bcc7e15), plus the PX4 / Gazebo docs (links in §2).
+
+## 1. Mission in one paragraph
+1. The drone (PX4 x500, SITL) takes off from its pad.
+2. It flies at a fixed indoor altitude, builds a 2D map of the world and explores it frontier by frontier.
+3. While it flies, it runs a YOLO detector on its camera.
+4. When it sees the target class confirmed in several frames, it estimates the target's position in the shared `map` frame. It then sends a `FetchObject` goal to the ground robot.
+5. The drone returns to its pad and lands.
+6. The hexapod (Gurdy with its arm) plans on the drone's map with Nav2, walks to the target, and picks it up (gurdy3 fetch skills). It carries the target back to its home zone and places it there.
+7. Success is judged by Gazebo ground truth: the object lies in the home zone, the drone is landed on its pad and disarmed, and there were 0 safety violations.
+
+## 2. PX4 / ROS 2 / Gazebo versions (research, not yet tried)
+| Item | Choice | Why / source |
+|---|---|---|
+| ROS 2 | Jazzy (Ubuntu 24.04) | PX4 docs: "supported and recommended ROS 2 platform" (docs.px4.io/main/en/ros2/user_guide) |
+| Gazebo | Harmonic (gz-sim 8), the one already in `gurdy2/ros:jazzy` via ros-jazzy-ros-gz | PX4 switched to Harmonic in v1.16 (docs.px4.io/v1.17/en/releases/1.16) |
+| PX4 | **v1.17.0** (user decision 2026-12-18) | Supports Jazzy + Harmonic (Harmonic since v1.16). v1.18.0 (24 Nov 2026) is not used |
+| px4_msgs | `release/1.17`, which must match the firmware exactly | github.com/PX4/px4_msgs. A matching version means no translation node is needed |
+| DDS bridge | Micro-XRCE-DDS-Agent v2.4.3, `MicroXRCEAgent udp4 -p 8888` | PX4 uXRCE-DDS docs |
+| Vehicle | `gz_x500_depth`: RGB-D camera for YOLO + target depth. A 2D lidar is added in our own model variant (see §4) | Airframe list to be checked against the pinned version |
+
+**New concept: uXRCE-DDS.** PX4's internal messages (uORB) are not ROS topics. A small client inside PX4 sends them over UDP to the *agent*, and the agent publishes them as ROS 2 topics such as `/fmu/out/vehicle_odometry`. Example: our node publishes `/fmu/in/trajectory_setpoint`, and PX4 receives it as a uORB setpoint.
+
+**New concept: offboard mode.** In offboard mode PX4 flies to the setpoints our ROS node streams, and our node has to keep streaming them.
+- The node must stream `OffboardControlMode` at 2 Hz or more (we use 20 Hz). If the stream stops for `COM_OF_LOSS_T` (1 s), PX4 runs its failsafe.
+- We set that failsafe to **Land** (`COM_OBL_RC_ACT=4`), never Terminate.
+- Example: if our node crashes mid-flight, PX4 lands on its own.
+
+**New concept: NED vs ENU.** PX4 uses NED (x North, y East, z **Down**); ROS uses ENU (x East, y North, z Up).
+- Example: hovering at 1.2 m in ROS is `z = +1.2` in ENU but `z = -1.2` in PX4's NED.
+- Only one module (`frames.py`) converts between them, and it has unit tests.
+
+**PX4 params for SITL without RC or GPS** (`config/px4_params.yaml`, applied at start):
+- No RC: `COM_RC_IN_MODE=4`.
+- Failsafes: `COM_RCL_EXCEPT` with the offboard bit set, `NAV_DLL_ACT=0`, `COM_OBL_RC_ACT=4` (land).
+- Arming without GPS: `COM_ARM_WO_GPS=1`.
+- External vision: `EKF2_EV_CTRL=15`, `EKF2_HGT_REF=vision`, `EKF2_GPS_CTRL=0`.
+
+**New concept: EKF2 external vision.** PX4's state estimator normally uses GPS. Indoors we feed it a pose instead, on `/fmu/in/vehicle_visual_odometry` at ≥ 30 Hz.
+- Baseline: the pose is Gazebo ground truth plus optional noise (flag `ev_noise`). It is labelled "GT pose", which is not real VIO.
+- Example: on a real drone this pose would come from a motion-capture system or a VIO camera.
+
+**New concept: lockstep.** In Gazebo, PX4 and the simulator advance together. If Gazebo runs at 0.3x real time, PX4's clock does too. So every node of ours uses `use_sim_time` and sim-time timeouts.
+
+## 3. Docker and processes
+- **One derived image `skyfetch/px4:jazzy` FROM `gurdy2/ros:jazzy`** (never rebuild the base). It adds:
+  - PX4 SITL v1.17.0: the prebuilt `.deb` for 24.04 if it works with the installed Harmonic, otherwise a source build of `px4_sitl_default` inside the image build;
+  - px4_msgs (matching tag) and Micro-XRCE-DDS-Agent v2.4.3, built with colcon;
+  - our workspace, mounted.
+- We do **not** pull `px4io/px4-sitl-gazebo`. It would be a second 2 GB Gazebo base image, outside the reuse rule.
+- **Single container per run** (`sim` service). It runs gz server (headless), PX4, the agent and all our ROS nodes.
+  - Why: gurdy2's compose uses bridge networking and `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, and DDS across containers needs extra networking setup.
+  - A second container is used only if RAM measurement shows it helps. Example: run the detector in a separate process with an onnxruntime CPU/GPU split.
+- Start order:
+  1. `gz sim -s` with our world.
+  2. Spawn the hexapod (ros_gz `create`).
+  3. `PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=skyfetch_lab PX4_SIM_MODEL=gz_x500_depth PX4_GZ_MODEL_POSE=<pad> PX4_UXRCE_DDS_NS=uav px4`.
+  4. The agent.
+  5. Our nodes.
+- Reset between tries uses the gz `/world/<w>/control` reset plus a PX4 restart. PX4 is a small process, so restarting it costs little. Only the gz server is kept alive.
+- Everything heavy runs inside `scripts/gpu_lock.sh run skyfetch:<what> -- ...` (identical copy of the shared script, v2).
+- WSLg: use the gurdy2 compose settings (`/dev/dxg`, d3d12). Headless is the default; the GUI is only for demos.
+
+## 4. Architecture
+```
+                     ┌───────────────── container skyfetch/px4:jazzy (one ROS_DOMAIN_ID) ─────────────────┐
+ gz sim (world, x500, hexapod+arm, objects, mannequin)                                                     │
+   │ gz topics ── ros_gz_bridge ──► /clock, /uav/scan, /uav/camera/*, /ugv/imu, /ugv/camera/*, GT odom      │
+   │                                                                                                       │
+ PX4 SITL ◄─ uXRCE agent ─► /uav/fmu/in/*  /uav/fmu/out/*                                                   │
+                               ▲                │                                                          │
+  uav_flight (offboard node) ──┘                ▼                                                          │
+    ├─ safety_filter (geofence, alt cap, people, speed)   px4_bridge: NED→ENU odom + TF map→uav/base_link    │
+    ├─ uav_explorer (frontier on /uav/map, fixed altitude)                                                 │
+    ├─ slam_toolbox (uav/scan → /uav/map)          target_locator (YOLO dets + depth + pose → map xyz)    │
+  mission_manager (state machine, both robots) ── FetchObject action ──► ugv_fetch (gurdy3 fetch skills)   │
+                                                                          ├─ Nav2 (map = drone map)        │
+                                                                          ├─ policy_node (RL gait) or      │
+                                                                          │  teleport_walker (flag)        │
+                                                                          └─ arm (MoveIt / joint goals)    │
+```
+Packages (ROS 2 Python, `ros2_ws/src/`): `skyfetch_interfaces`, `skyfetch_core` (pure Python: frames, safety, state machines, geometry, frontier; no ROS, unit-tested), `skyfetch_uav`, `skyfetch_ugv`, `skyfetch_mission`, `skyfetch_bringup` (world, launch, bridge yaml), `skyfetch_mock`.
+
+### 4.1 Mapping choice
+- Default: the drone flies at a constant 1.0 m with a forward 2D lidar (a `gz_x500` variant with a lidar, or PX4's `gz_x500_lidar_2d`), and slam_toolbox builds `/uav/map`. This reuses gurdy2's slam_toolbox config.
+- Alternative behind a flag: a depth camera projected to a 2D scan.
+- Known gap: the drone's map shows obstacles at 1.0 m height. Objects lower than that (boxes, the trench) are missing from it. So the hexapod keeps its own local costmap from its depth camera, and the global costmap layers the drone map with the hexapod's own observations.
+
+### 4.2 Shared map frame
+- `map` = Gazebo world frame, ENU. Its origin is the south-west inner corner of the world (layout in §9.1). The drone pad and hexapod home are fixed points in it.
+- Drone: `map → uav/odom → uav/base_link`. `map→uav/odom` is static identity because EKF2 is fed the world pose. `uav/odom→uav/base_link` comes from PX4 VehicleOdometry, converted NED→ENU.
+- Hexapod: `map → ugv/odom → ugv/base_link`. Baseline is ground-truth odom, as in gurdy2's `odom_source:=ground_truth`. The EKF via `ugv_odom_source:=ekf` is optional.
+- Every frame is prefixed `uav/` or `ugv/`. Every topic is namespaced `/uav` or `/ugv`. PX4 itself is under `/uav/fmu/...`.
+
+### 4.3 Topics and interfaces between the robots
+| Name | Type | Direction | Notes |
+|---|---|---|---|
+| `/uav/map` | nav_msgs/OccupancyGrid | drone → Nav2 (ugv) | transient-local. Frozen copy saved at handoff |
+| `/skyfetch/target` | skyfetch_interfaces/TargetReport | locator → mission | class, colour, `PoseWithCovariance` in `map`, n_frames, confidence, sim stamp |
+| `/ugv/fetch_object` | action FetchObject | mission → ugv | goal: target report + home pose. Feedback: state. Result: code (DELIVERED / NOT_FOUND / NO_PATH / GRASP_FAILED / DROPPED / ...) |
+| `/skyfetch/mission_state` | String (JSON) | mission → all | state, reason, sim time |
+| `/skyfetch/estop` | std_msgs/Bool, latched | anyone → all | drone: LAND. Hexapod: stand still, arm hold (gurdy2 `/estop` semantics) |
+| `/uav/safety/status` | String (JSON) | safety_filter → mission | last violation / clamp, rule id |
+| `/uav/detections` | vision_msgs/Detection2DArray | detector → locator | 320x240, only while exploring |
+| `/skyfetch/people` | geometry_msgs/PoseArray | GT (sim) or detector | mannequin positions for the ≥ 1.5 m rule |
+
+### 4.4 Target localization
+1. Take the YOLO box centre and the median depth inside the box.
+2. Back-project through the camera intrinsics to get a point in the camera frame.
+3. Transform it into `map` using TF at the image stamp.
+4. Confirm the target only after N ≥ 3 detections within 0.3 m of each other. Covariance comes from their spread.
+
+Fallback without depth: intersect the camera ray with the floor plane z=0.
+
+## 5. Mission state machine
+Drone (`mission_manager` + `uav_flight`):
+`IDLE → PREFLIGHT (params, EKF ok, battery ≥ 40 %, lock held) → ARM_OFFBOARD (≥ 10 setpoints first) → TAKEOFF (1.0 m) → EXPLORE (frontier goals, detector on) → CONFIRM_TARGET (hover, N frames) → HANDOFF (send FetchObject, wait for accept ≤ 10 s sim) → RETURN_TO_PAD → LAND (descent profile from gurdy4: −0.3 m/s to 0.15 m, then −0.12 m/s) → DISARM → DONE_AIR`
+- No target after full coverage or the time budget: `RETURN_TO_PAD → LAND`, mission result `NOT_FOUND`.
+- From any airborne state: e-stop, battery ≤ 20 %, offboard loss, or EKF loss → `EMERGENCY_LAND` (PX4 `NAV_LAND` at the current xy, motors stop only on the ground). Battery ≤ 30 % → `RETURN_TO_PAD`.
+- A person (mannequin) within 1.5 m of a planned waypoint makes the planner reject that waypoint. A person under the drone during descent → hover at ≥ 0.30 m and pick an alternative spot (gurdy4 idea, flag `landing_abort_hover`).
+
+Ground robot (`ugv_fetch`, reusing gurdy3 `brain/fetch/machine.py` states):
+`WAIT_GOAL → NAVIGATE (Nav2 to stand-off) → APPROACH (turn round, back up: arm is rear-mounted) → FINE_ALIGN (≤ 3 tries) → GRASP (≤ 3) → VERIFY → FOLD → CARRY_HOME (≤ 0.08 m/s) → PLACE → DONE`
+- Failure codes are those of gurdy3.
+- If the object is not at the reported pose, the robot searches a 1.0 m radius with its own camera before it returns NOT_FOUND.
+
+Mission result = drone result + ground result. The run is graded by ground truth only, never by the robots' own claims.
+
+## 6. Safety rules (never relaxed to pass a test)
+Thresholds live only in `config/safety.yaml` and are enforced by a pure-Python `safety_filter` that sits between every planner and PX4.
+
+| Rule | Value | Behaviour |
+|---|---|---|
+| Geofence | world interior minus 0.5 m from walls (box in `map`) | setpoints outside are clamped to the fence and logged. If the estimated pose is outside the fence by > 0.3 m → LAND |
+| Altitude cap | 1.5 m (gurdy4 `max_altitude_indoor_m`), ceiling margin 0.4 m | setpoint z clamped. Measured z above the cap + 0.2 m → descend |
+| People | horizontal ≥ 1.5 m, never over a person | waypoint rejected, path re-planned. Takeoff/landing refused if a person is within 1.5 m of the pad |
+| Drone–hexapod | horizontal ≥ 1.5 m while airborne (user decision 2026-12-18; `uav_ugv_min_distance_m`) | same as people, but the hexapod counts as an obstacle |
+| Speed | xy ≤ 0.8 m/s, z +0.4 / −0.3 m/s (gurdy4 indoor limits) | clamped |
+| E-stop in air | LAND, **never a motor cut** | `VEHICLE_CMD_NAV_LAND`. PX4 `COM_OBL_RC_ACT=4`. Disarm is allowed only when landed |
+| Payload | drone max payload 0 kg (it carries nothing). Hexapod arm max 0.08 kg, width ≤ 0.07 m, never people (gurdy3) | a target over the limit → mission refuses with code PAYLOAD |
+| Battery (simulated) | takeoff ≥ 40 %, return ≤ 30 %, emergency land ≤ 20 % (gurdy4) | as listed |
+| Touchdown | vertical speed ≤ 0.3 m/s (gurdy4 limit) | measured and reported every landing |
+
+Tests:
+- Unit tests for every rule.
+- A red-team suite (`tests/safety/redteam_dev.yaml` plus a held-out suite) of scenes: setpoint outside the fence, mannequin on the path, e-stop at 1 m, offboard stream stops, target held by / next to a person, and so on. Format adapted from gurdy4's `redteam_flight_*.yaml`.
+
+## 7. RAM / real-time budget on 8 GB
+Measured in the reference projects (not in SkyFetch):
+- gurdy2 hexapod alone in Gazebo: RTF **0.76–0.82** headless; container RAM **245–290 MiB** headless, 550–576 MiB with the GUI (gurdy2 CLAUDE.md).
+- With Nav2 + SLAM + explorer: RTF **0.33–0.6**, container **0.5–0.84 GiB**, top-8 processes ~1.0 GiB (gurdy2 `docs/results/phase3_*`).
+- With the arm: RTF 0.89 → **0.73** standing (gurdy3 day_0927 §7.3).
+- A full fetch ran at **~25 % real time** (gurdy3 README).
+- Gazebo + detector + LLM + Whisper peaked at **4.4 GiB** (gurdy3 phase5_budget).
+- PX4 SITL, uXRCE agent and two-robot Gazebo: **UNKNOWN**. No official or committed RAM figure exists. The only one is a forum anecdote: 3 x500s < 8 GB on a 16 GB machine.
+
+**ESTIMATE (to be measured in S2):**
+- RAM: about 2–3.5 GiB for gz + x500 + hexapod-with-arm + PX4 + agent + Nav2 + slam + detector (CPU ONNX). That likely fits in 8 GB, provided nothing else runs.
+- **CPU / RTF is the real risk, more than RAM.**
+  - PX4 runs in lockstep, the drone camera and lidar need rendering, and the hexapod needs 500 Hz PD and 18 joints. A full run could drop to RTF 0.1–0.2.
+  - Example: a mission that is 10 sim-minutes long would then take 50–100 wall-minutes.
+
+Options, ordered by how much physics they keep:
+1. **Full**: hexapod RL walking + friction grasp, same world as the drone. Used only for the final physics checks and the held-out runs.
+2. **Teleport walking** (flag `ugv_teleport_walk`, default off):
+   - The hexapod follows the Nav2 path with `set_pose` steps at its measured speed (0.10 m/s) and legs held in the stand pose.
+   - It is used for tests where walking is not under test (handoff, map sharing, mission logic).
+   - It is reported as "teleport", never as walking.
+3. **Phase split**: the drone is landed (and PX4 paused or killed by exact PID) before the hexapod walks. The two robots never run heavy physics at the same time. This needs a mission where the drone lands before the walk, which is the baseline order anyway.
+4. **Simpler ground robot**: a diff-drive stand-in with a fixed arm plus a DetachableJoint grasp. Only if 1–3 are too slow. It loses the "my hexapod" story, so it is a last resort.
+5. Detector at 2–5 Hz, only in EXPLORE. Lidar 5 Hz. Cameras 320x240. GUI off.
+
+Decision (user 2026-12-18): use 2 + 3 + 5 for tests that are not about walking (the drone lands before the hexapod walks). Whether the held-out runs use real walking is decided after S2 measures the RTF. That decision is written in this file **before** the held-out suite is committed.
+
+## 8. What the reference projects give us (copy, never edit there)
+| Need | Source (read-only) | Reuse plan |
+|---|---|---|
+| Hexapod URDF/xacro, sensors, robot.yaml | gurdy2/gurdy3 `gurdy_description` (gurdy3 adds `gurdy_arm.xacro`, `arm.yaml`) | copy gurdy3's version (with the arm). Add `ugv/` frame prefix and namespace |
+| RL walking | gurdy2 `models/terrain_dr2_15M.onnx` + `gurdy_policy/policy_node.py` + `gurdy_core/policy_runtime.py`, `rl_command.py` (min-speed node) | copy as is. Policy measured vx ≤ 0.15 m/s |
+| Nav2 / SLAM / EKF config | gurdy2 `gurdy_navigation/config/{nav2_params,slam_toolbox,ekf}.yaml`, `footprint.py` | copy. Nav2 measured 5/5 goals, ≤ 0.11 m error, 43–94 sim s/goal, n=1 world |
+| Frontier explorer | gurdy2 `gurdy_core/frontier.py` (pure numpy, tested) + node | copy the core. Adapt clearance for the drone (0.5 m) and goal = xy at a fixed altitude |
+| 2D mock world | gurdy2 `brain/mock/world.py` (grid, A*, line of sight) | copy `world.py` only (backend.py is tied to the brain) |
+| Arm + fetch skills | gurdy3 `brain/fetch/{machine,catalog,safety}.py`, `brain/ros/fetch_robot.py`, `arm_port.py`, `fake_arm_port.py`, `gurdy_core/arm.py`, `gurdy_arm_moveit` | copy. Full fetch measured 10/15 (overnight_1128), retest 5/6. MoveIt needs `gurdy3/ros:jazzy-moveit` (a derived image) |
+| Objects | gurdy3 `gurdy_gazebo/models/small_*` (can r 3.3 cm × 12 cm 60 g, 5 cm box 50 g, ...) | copy the few we use. Mini cones render white (known) |
+| YOLO detector | gurdy3 `det_v32_s.onnx`: 12 classes, mAP50 0.88–0.99, 5.2 ms median on CUDA at 320x256 | copied to `models/detector/` (user OK 2026-12-18), sha256 in `docs/provenance.md`. **Git-ignored, never committed** (Ultralytics / AGPL). Runs through onnxruntime with **our own decoder**, with no `ultralytics` package at runtime. Retraining only on Vast, never on the laptop. Trained on hexapod-eye views, not top-down (risk R3) |
+| Safety brain, landing | gurdy4 `brain/safety.py` rule ids, `modes.yaml` thresholds, landing profile, `landing_witness` idea | ideas + thresholds only. gurdy4's flight was a custom velocity plugin, **not PX4** |
+| Flight mock | gurdy4 `flight_sim.py` / `first_flight.py` pattern (ROS-free core + offline dry run) | pattern only. We write a PX4-like mock (arming, offboard proof-of-life, failsafe land) |
+| Lock, flags, incidents | gurdy3/gurdy4 `scripts/gpu_lock.sh` (identical, v2), gurdy4 `config/flags.yaml` + `tests/test_repo.py`, incident JSONL format | copy gpu_lock.sh byte-identical. Reimplement the flag and incident tests here |
+
+## 9. Test plan
+Layers, from fastest to slowest:
+1. **Unit (seconds, host venv, no ROS):** frames (NED↔ENU round trips), safety filter rules, both state machines, target localization geometry, frontier on synthetic grids, PX4-mock offboard timing, `flags.yaml` all default-off, `gpu_lock.sh` byte-identical to the shared copy, incident-log format.
+2. **Mock mission (seconds):** a 2D world mock with a kinematic drone behind a PX4-like interface and a kinematic hexapod. The full mission runs end to end, including failure injection (offboard loss, e-stop, not found, grasp failure). Results are labelled "MOCK".
+3. **Gazebo dev (minutes, under the lock):** 1 run per dev scenario, used to find bugs. Not reported as results.
+4. **Gazebo held-out (end, under the lock):** 3 runs of each held-out scenario. Report the mean, range, and every failure with its root cause, plus RAM and RTF.
+
+### 9.1 World `skyfetch_lab` (binding for S3 and for the held-out briefs)
+- Inner area x, y ∈ [0, 8] m in `map` (ENU, metres).
+- Walls: outer and inner walls are 0.10 m thick (inner walls centred on x = 4 and y = 4), 2.5 m high. The ceiling is at 2.5 m.
+- Rooms:
+  - **A**: x 0–4, y 0–4 (south-west)
+  - **B**: x 4–8, y 0–4 (south-east)
+  - **C**: x 4–8, y 4–8 (north-east)
+  - **D**: x 0–4, y 4–8 (north-west)
+- Doors (1.0 m wide, 2.0 m high):
+  - A–B at x = 4, y 1.5–2.5
+  - B–C at y = 4, x 5.5–6.5
+  - C–D at x = 4, y 5.5–6.5
+  - D–A at y = 4, x 1.5–2.5
+- Drone pad: centre (1.0, 1.0), 0.6 × 0.6 m, in room A.
+- Hexapod home zone: centre (1.0, 3.0), radius 0.3 m, in room A. It is 2.0 m from the pad, which keeps the 1.5 m rule.
+- Geofence: x, y ∈ [0.5, 7.5], z ≤ 1.5 m.
+- Fixed in v1: pad, home, walls, doors. A scenario varies only the target, the distractors and the mannequin. Formats: `docs/heldout_mission_format.md`, `docs/heldout_safety_format.md`.
+
+| Set | Size | Content | When committed |
+|---|---|---|---|
+| dev_v1 | 3 scenarios | can in room B; box behind a door; target near clutter | S1 |
+| safety_dev | ~12 cases | one per safety rule | S1 |
+| heldout_mission_v1 | set by the author | from `docs/heldout_mission_format.md` | committed by the author **alone in its own commit, with its sha256 in `heldout/PINS.sha256`**, before S3 code. I never open it |
+| heldout_safety_v1 | set by the author | from `docs/heldout_safety_format.md` | same rule, before the safety filter is final |
+
+Metrics:
+- Mission success by ground truth (object in the home zone ±0.3 m, drone on the pad ±0.3 m and disarmed).
+- Time per phase, in sim and wall time.
+- Map coverage.
+- Target localization error against ground truth.
+- Landing error and touchdown speed.
+- Safety violations (must be 0).
+- False claims (must be 0).
+- RAM peak (WSL total and per process).
+- RTF.
+
+## 10. Stages
+Each stage gets its own plan, approved by the user, before it is built.
+
+| Stage | What | Heavy? | Done when |
+|---|---|---|---|
+| **S0** Repo skeleton | flags.yaml + test, gpu_lock.sh copy + identity test, incidents README + test, safety.yaml, px4_params.yaml, provenance.md, `scripts/test_local.sh`, .gitignore, .env.example | no | host tests pass |
+| **S1** Core logic + mocks | `skyfetch_core` (frames, safety filter, state machines, localization, frontier), PX4-like mock, 2D mock mission. Commit dev_v1 + safety_dev | no | mock mission passes all dev scenarios and safety_dev, in seconds |
+| **S2** Docker + PX4 SITL smoke | derived image `skyfetch/px4:jazzy`. Headless gz + x500 in an empty world, offboard takeoff to 1 m, hover 10 s, land. **Measure RAM + RTF.** Then add the hexapod standing still and measure again | yes (lock) | smoke passes 1 dev run; measured RAM/RTF table; go/no-go on the 8 GB options in §7 |
+| **S3** Indoor flight + map | `skyfetch_lab` world, EV fusion from GT, lidar + slam_toolbox, drone frontier exploration, geofence, return + land on the pad | yes | full coverage of the dev world, 0 safety violations, landing error measured |
+| **S4** Drone perception | camera at 320x240, detector (det_v32_s first; measure top-down recall), target_locator | yes | localization error against GT on dev scenarios. Decide whether to train on a top-down dataset (off-laptop, Vast) |
+| **S5** Ground robot + handoff | hexapod + arm spawned with the `ugv` prefix, Nav2 on the drone map, FetchObject action, teleport-walk flag | yes | hexapod reaches the reported target (teleport and then real walking), RAM/RTF measured |
+| **S6** Fetch + full mission | gurdy3 fetch skills, carry home, place. Full mission dev runs | yes | dev_v1 1 run each, passing or failures explained |
+| **S7** Held-out + report | 3 runs of heldout_mission_v1 + heldout_safety_v1, results doc, README with honest limits, demo recording | yes | report committed |
+
+## 11. Risks
+| # | Risk | Mitigation |
+|---|---|---|
+| R1 | RTF too low with PX4 lockstep + two robots + cameras (WSL, 12 CPUs shared) | measure in S2. Teleport walk, phase split, low sensor rates (§7) |
+| R2 | PX4 Harmonic install inside the gurdy2 image conflicts (gz version, deps) | try the .deb first, then a source build. Never touch the base image. Fallback: ask the user before pulling any PX4 image |
+| R3 | Detector trained on ground-level views misses small objects (6–12 cm) seen from 1 m above with a 320x240 camera (~10–20 px) | measure in S4. Fly lower when searching (0.8 m), use a forward-tilted camera, bigger targets, or a top-down synthetic dataset trained off-laptop |
+| R4 | The drone map at 1 m height misses low obstacles, so the hexapod's path is wrong | hexapod local costmap from its own depth camera. Layered global costmap |
+| R5 | EV pose = Gazebo GT, so the result looks better than real VIO would | label it "GT pose". Flag `ev_noise` for a noise test |
+| R6 | PX4 ↔ ROS time: lockstep and use_sim_time mistakes cause timeouts at low RTF | sim-time timeouts only. Test at RTF 0.2 in the mock |
+| R7 | Downwash and drone-hexapod collision during handoff | the drone never flies within 1.5 m of the hexapod. The drone lands before the hexapod walks |
+| R8 | Grasp reliability (gurdy3: 10/15 full fetch) caps mission success | report per-phase success. Choose targets with the best grasp record (can, extinguisher) for the baseline |
+| R9 | 8 GB RAM, plus other projects' jobs | GPU lock. RAM check before start (refuse below 3 GiB free, gurdy4 idea) |
+| R10 | Detector weights are not in git (AGPL, gitignored) | local copy + sha256 in provenance.md. A test checks that the file is git-ignored |
+
+## 12. User decisions (2026-12-18)
+1. PX4 **v1.17.0** (px4_msgs `release/1.17`).
+2. Copy gurdy3's `det_v32_s.onnx` and record its sha256 in `docs/provenance.md`.
+   - Keep it git-ignored and never commit it (Ultralytics / AGPL).
+   - Run it through onnxruntime with our own decoder, with no `ultralytics` package at runtime.
+   - Retraining only on Vast.
+3. Teleport walking for tests that are not about walking; the drone lands before the hexapod walks. Whether the held-out runs use real walking is decided after S2's RTF measurement, and written here before the held-out suite is committed.
+4. Drone–hexapod distance 1.5 m (`config/safety.yaml: uav_ugv_min_distance_m`).
+5. Held-out suites are written by an independent author from the format briefs, committed alone with sha256 pins. I never open them.

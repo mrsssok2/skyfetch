@@ -1,0 +1,88 @@
+# CLAUDE.md — SkyFetch
+
+Read this first in every session. Keep it up to date when decisions change.
+
+## What this is
+SkyFetch is an air-ground robot team that runs in simulation only:
+- A PX4 drone (x500) takes off, explores an indoor world, builds a map, and finds a target object with its camera (YOLO).
+- It sends the object's location to the ground robot, the Gurdy hexapod with its arm.
+- The hexapod walks there with Nav2, picks the object up and brings it back.
+- The drone lands on its pad.
+
+Design, interfaces, the stage list and the test plan are in **docs/design.md**.
+
+## The user
+- Final-year B.Tech AI & Data Science student. Comfortable with Python and ROS 2 (Gurdy 2.0-4.0). **New to PX4.**
+- When a new concept comes up (PX4, uXRCE-DDS, offboard, NED, EKF2, ...), explain it in **1-3 simple sentences with an example**.
+  - Example: "Offboard mode = PX4 flies the setpoints our ROS node streams; if the stream stops for more than about 0.5 s, PX4 leaves offboard and runs its failsafe."
+
+## Machine / environment
+- Windows 11 + WSL2 Ubuntu + Docker Desktop.
+- WSL is capped at **8 GB RAM + 8 GB swap**. 12 logical CPUs.
+- GPU: RTX 4050 Laptop with 6 GB VRAM, used through WSLg / d3d12.
+- Other projects share this machine: gurdy2, gurdy3, gurdy4, humanoid, and more.
+
+## Reference projects (READ-ONLY)
+`~/projects/gurdy2` (hexapod, RL walking policy, Nav2, SLAM, frontier explorer), `~/projects/gurdy3` (arm, fetch skills, YOLO detectors), `~/projects/gurdy4` (flight ideas, safety brain, landing work).
+- **Never** edit them, build in them, or run their scripts. Read only committed files (`git -C ~/projects/gurdyN show HEAD:path`).
+- To reuse a file, copy it into this repo. Record its origin (project, path and commit) in `docs/provenance.md`.
+
+## Project rules (user, 2026-12-18)
+1. **Held-out tests**
+   - Commit them before the code they judge, and never tune on them.
+   - Dev runs: 1 run on a small dev set.
+   - Held-out: 3 runs at the end. Report the mean, the range, and every failure with its root cause.
+   - A held-out suite that has been run becomes a regression suite. It is never held-out again.
+   - **Held-out suites are written by an independent author, never by Claude**, from `docs/heldout_mission_format.md` / `docs/heldout_safety_format.md`.
+     - The author commits each suite **alone** (only `heldout/` files in that commit), with its sha256 in `heldout/PINS.sha256`.
+     - Claude **never opens** files in `heldout/`. Only programs read them, and those print ids, hashes, scores and failures, never the scenarios.
+2. **Flags.** Every new feature sits behind a **default-off flag** in `config/flags.yaml`, and a test enforces it.
+   - Format: `name: false  # what it does / what off means`.
+   - A default-on flag needs the user's decision written in its comment ("ON BY DEFAULT: ...") and an entry in the test's allow-list.
+3. **One heavy job at a time, across ALL projects.**
+   - Take `~/projects/.gpu_lock` for the **whole** run, using `scripts/gpu_lock.sh`. It must stay an **identical** copy of the shared script (GPU_LOCK_VERSION; a test compares it).
+   - Run it as `scripts/gpu_lock.sh run skyfetch:<what> -- CMD`, or `source scripts/gpu_lock.sh && gpu_lock_acquire skyfetch:<what>`.
+   - An empty `docker ps` is NOT a free machine: check `scripts/gpu_lock.sh status`.
+   - RAM: WSL has 8 GB, so run one heavy workload at a time. **Measure RAM** (per container and WSL total) in every Gazebo run and report it.
+4. **Mocks first, Gazebo only for physics.**
+   - Mocks run in seconds. Gazebo is only for checks that need physics.
+   - Reset the world instead of relaunching it.
+   - Turn cameras on only when needed, at small resolution (≤ 320x240).
+   - Use teleport (set_pose) when walking or flying is not what the test is about.
+5. **Safety rules are never relaxed to pass a test.**
+   - Geofence and altitude cap.
+   - No flying near people: horizontal distance ≥ 1.5 m, never over a person.
+   - E-stop in the air = **land** (never a motor cut). Motors stop only on the ground.
+   - Drone payload limit (the drone carries no payload in the baseline mission).
+   - Thresholds live only in `config/safety.yaml`.
+6. **Honest limits.**
+   - Report only measured numbers, with their n.
+   - Say what was not run, e.g. "NOT RUN in Gazebo".
+   - A mock pass is not a physics pass.
+   - Never invent or estimate a number and present it as a result.
+7. **Incident log** `docs/incidents/incidents.jsonl`: whenever a root cause is found, append a record in the same commit as the fix. Format: `docs/incidents/README.md`; a test checks it. Hypotheses go in `docs/results/`, not in the log.
+8. **Docker**
+   - Reuse the existing `gurdy2/*` images, or derived images built `FROM` them (e.g. `skyfetch/px4:jazzy FROM gurdy2/ros:jazzy`).
+   - **Never** rebuild or delete base images.
+   - **No `docker prune`** of any kind.
+9. **Processes.**
+   - No `pkill`, `killall` or broad kills.
+   - Stop only exact PIDs that you started, after checking them with `ps -o pid,cmd -p PID`.
+   - Never touch other projects' processes or containers, or the GPU lock holder. If unsure whose a process is, ask.
+10. **Secrets and git.**
+    - Secrets come only from env vars (`.env.example` lists the names; `.env` is gitignored).
+    - Remote (later): github.com/mrsssok2/skyfetch.
+    - Commit locally; **push only when the user asks**.
+11. **Small steps.**
+    - Show the plan for each stage (S0-S7 in docs/design.md) and wait for approval before building it.
+    - Report at the end of each stage: what was done, measured numbers, what was NOT run, and what is next.
+
+## Detector weights
+- `models/detector/det_v32_s.onnx` is copied from gurdy3 (sha256 in `docs/provenance.md`).
+- It is **git-ignored and never committed** (Ultralytics / AGPL).
+- It runs through onnxruntime with our own decoder, with no `ultralytics` package at runtime.
+- Any retraining happens only on Vast, never on the laptop.
+
+## Status
+- 2026-12-18 Step 1 done: research + CLAUDE.md + docs/design.md, plan approved. User decisions: design.md §12 (PX4 v1.17.0, uav–ugv 1.5 m, teleport walk + phase split for non-walking tests, independent held-out author).
+- 2026-12-18 S0 (repo skeleton) in progress.
