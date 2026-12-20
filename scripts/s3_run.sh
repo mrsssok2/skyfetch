@@ -89,8 +89,14 @@ if [ "$MODE" = doorway ]; then
   tail -1 "$out/run.log"
 else
   dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan > $cin/bridge_scan.log 2>&1"
+  # flag slam_mapping_only (INC-2026-12-20-12): overlay = no scan matching, no loop closure (pose from EV = simulator)
+  SLAM_OVERLAY=""
+  if [ "${SLAM_MAPPING_ONLY:-false}" = true ]; then
+    SLAM_OVERLAY="--params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_mapping_only.yaml"
+  fi
+  echo "slam_mapping_only=${SLAM_MAPPING_ONLY:-false}" > "$out/slam_mode.txt"
   dxd "ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
-       --params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_toolbox.yaml \
+       --params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_toolbox.yaml $SLAM_OVERLAY \
        -p use_sim_time:=true -p debug_logging:=${SLAM_DEBUG:-false} -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
   # slam_toolbox (Jazzy) is a lifecycle node: started with `ros2 run` it stays unconfigured and never maps
   # (INC-2026-12-20-06); gurdy2 started it from a launch file that activates it
@@ -107,6 +113,14 @@ else
     sleep 2
   done
   [ $slam_ok = 1 ] || { echo "slam_toolbox activation failed"; cat "$out/slam_lifecycle.txt"; exit 6; }
+  # read back what slam_toolbox really uses; with slam_mapping_only both must be False, else do not fly
+  for p in use_scan_matching do_loop_closing; do
+    echo "$p: $(dx "ros2 param get /slam_toolbox $p 2>&1" | tail -1)" >> "$out/slam_mode.txt"
+  done
+  cat "$out/slam_mode.txt"
+  if [ "${SLAM_MAPPING_ONLY:-false}" = true ] && [ "$(grep -c 'Boolean value is: False' "$out/slam_mode.txt")" != 2 ]; then
+    echo "slam_mapping_only requested but slam_toolbox does not report both off: not flying"; exit 7
+  fi
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
      -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false}" \
     > "$out/run.log" 2>&1

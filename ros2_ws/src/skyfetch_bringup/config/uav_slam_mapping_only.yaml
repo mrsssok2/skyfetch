@@ -1,0 +1,11 @@
+# Overlay on uav_slam_toolbox.yaml, used ONLY with flag slam_mapping_only (config/flags.yaml; scripts/s3_run.sh
+# SLAM_MAPPING_ONLY=true). slam_toolbox then only draws the map at the odometry pose (uav/odom -> uav/base_link =
+# PX4's estimate from external vision = simulator ground truth): no scan matching, no loop closure.
+# Why: INC-2026-12-20-12 (explore run 5): the loop closure matched room B to the identical room A and moved
+# map -> odom by 4.0 m; scan matching moved it up to 0.49 m / 7.4 deg although the odometry is exact.
+# LIMIT: the pose comes from the simulator. A real drone would need VIO / visual odometry (with its drift), and
+# then scan matching / loop closure would be needed again (with a guard against the 4 identical rooms).
+slam_toolbox:
+  ros__parameters:
+    use_scan_matching: false
+    do_loop_closing: false
