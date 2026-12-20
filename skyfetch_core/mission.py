@@ -29,6 +29,7 @@ class Mission:
                  overrides: dict | None = None):
         self.f, self.s, self.cfg, self.map = flight, safety, cfg, grid
         self.door_align = flag("door_align_crossing", overrides)
+        self.surface_clear = flag("surface_clearance_planning", overrides)
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
@@ -89,6 +90,10 @@ class Mission:
     def blocked(self, extra=()):
         r = self.cfg["uav"].get("door_closed_radius_m", 0.7)
         closed = [(c[0], c[1], r) for c in list(self.closed_doors) + list(extra)]
+        if self.surface_clear:                           # flag surface_clearance_planning (user 2026-12-20)
+            u = self.cfg["uav"]
+            return G.blocked_mask_surface(self.map, u["wall_surface_clearance_m"], self.clear, u["door_narrow_m"],
+                                          True, self._discs() + closed)
         return G.blocked_mask(self.map, self.clear, True, self._discs() + closed)
 
     def _fly_to(self, xy, z=None, yaw=None) -> bool:

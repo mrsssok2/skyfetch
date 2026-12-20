@@ -65,3 +65,10 @@ def test_align_path_detects_doors_on_the_fine_grid_when_given():
     _, d_fine = align_path(coarse, blocked, pts, U, detect_grid=fine)
     assert abs(d_fine[0]["centre"][1] - 2.0) < 0.005
     assert abs(d_coarse[0]["centre"][1] - 2.0) > abs(d_fine[0]["centre"][1] - 2.0)
+
+
+def test_gap_kind_splits_door_zones_from_open_space():
+    from skyfetch_core.s3_report import gap_kind
+    assert gap_kind(4.0, 2.0) == "door" and gap_kind(6.0, 4.3) == "door"
+    assert gap_kind(5.33, 7.565) == "open"            # explore run 3 near-miss along room C's north wall
+    assert gap_kind(2.0, 2.0) == "open" and gap_kind(4.0, 3.2) == "open"

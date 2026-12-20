@@ -5,3 +5,4 @@
 # Safety rules are never flags (a default-off safety rule would be a relaxed rule).
 ugv_local_search: false  # hexapod searches 1 m around a reported pose its wrist camera can't confirm; off = NOT_FOUND
 door_align_crossing: false  # drone paths through a door: 1.2 m before it measure the door edges in the live lidar scan, align on that centreline, cross slowly; never cross unaligned (hover + re-measure once, then another route or stop and report) (config/mission.yaml door_*); off = the planner path is flown unchanged
+surface_clearance_planning: false  # open-space planning keeps wall_surface_clearance_m from the wall SURFACE (occupied cell edges); door throats (occupied on two opposite sides < door_narrow_m) keep wall_clearance_m so doors stay plannable; off = wall_clearance_m from occupied cell centres everywhere

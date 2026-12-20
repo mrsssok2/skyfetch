@@ -84,6 +84,83 @@ def blocked_mask(g: Grid, clearance_m: float, unknown_blocked: bool = True,
     return blocked
 
 
+def _edge_disk(surface_cells: float) -> list[tuple[int, int]]:
+    """Cell offsets whose SQUARE (half-size 0.5 cell) is closer than surface_cells to the centre of cell (0, 0)."""
+    r = int(math.ceil(surface_cells + 0.5))
+    out = []
+    for dx in range(-r, r + 1):
+        for dy in range(-r, r + 1):
+            if math.hypot(max(abs(dx) - 0.5, 0.0), max(abs(dy) - 0.5, 0.0)) < surface_cells:
+                out.append((dx, dy))
+    return out
+
+
+def blocked_mask_surface(g: Grid, surface_m: float, throat_clearance_m: float, narrow_m: float,
+                         unknown_blocked: bool = True, discs: list[tuple[float, float, float]] = ()) -> list[bool]:
+    """Like blocked_mask, but the clearance is kept from the occupied cells' EDGES (the wall surface as the map knows
+    it): a cell is blocked when its centre is closer than surface_m to any occupied cell's square.
+    Throats (flag surface_clearance_planning, user 2026-12-20): a cell that is passable with the old centre-based
+    throat_clearance_m and has occupied cells on two OPPOSITE sides (along x or y) closer together than
+    narrow_m is a door throat: it keeps the old clearance, so doors stay plannable (and are flown in the
+    door-crossing mode). Open space never has occupied cells on both sides that close (rooms are 4 m)."""
+    blocked = [False] * (g.w * g.h)
+    offs = _edge_disk(surface_m / g.res)
+    occ = [v == OCC for v in g.cells]
+    for iy in range(g.h):
+        row = iy * g.w
+        for ix in range(g.w):
+            if occ[row + ix]:
+                for dx, dy in offs:
+                    jx, jy = ix + dx, iy + dy
+                    if 0 <= jx < g.w and 0 <= jy < g.h:
+                        blocked[jy * g.w + jx] = True
+    loose = blocked_mask(g, throat_clearance_m, False)
+    reach = int(math.ceil(narrow_m / g.res)) + 1
+
+    def first_occ(ix, iy, sx, sy):
+        step = g.res * math.hypot(sx, sy)
+        for k in range(1, reach + 1):
+            jx, jy = ix + sx * k, iy + sy * k
+            if not (0 <= jx < g.w and 0 <= jy < g.h):
+                return math.inf
+            if occ[jy * g.w + jx]:
+                return (k - 0.5) * step                       # to the near edge of that cell (approximately)
+        return math.inf
+
+    strict = list(blocked)
+    for k in range(g.w * g.h):
+        if strict[k] and not loose[k] and not occ[k] and g.cells[k] != UNKNOWN:
+            ix, iy = k % g.w, k // g.w
+            for sx, sy in ((1, 0), (0, 1)):          # axis pairs only: in a room corner the two DIAGONAL rays hit
+                                                     # the two walls < narrow_m apart (a false throat). A door in a
+                                                     # diagonal wall is not carved: unplannable = fails safe
+                if first_occ(ix, iy, sx, sy) + first_occ(ix, iy, -sx, -sy) < narrow_m:
+                    blocked[k] = False
+                    # the channel continues along the passage (perpendicular to the narrow pair) through cells that
+                    # are passable with the old clearance, until open space (strict-free), at most narrow_m
+                    px, py = sy, sx
+                    for sgn in (1, -1):
+                        for j in range(1, reach + 1):
+                            jx, jy = ix + sgn * px * j, iy + sgn * py * j
+                            if not (0 <= jx < g.w and 0 <= jy < g.h):
+                                break
+                            m = jy * g.w + jx
+                            if not strict[m] or loose[m] or g.cells[m] == UNKNOWN:
+                                break
+                            blocked[m] = False
+                    break
+    for k, v in enumerate(g.cells):
+        if v == UNKNOWN and unknown_blocked:
+            blocked[k] = True
+    for (x, y, r) in discs:
+        cx, cy = g.to_cell(x, y)
+        for dx, dy in disk(r / g.res):
+            jx, jy = cx + dx, cy + dy
+            if g.inside(jx, jy):
+                blocked[jy * g.w + jx] = True
+    return blocked
+
+
 NEIGH = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0), (1, 1, SQRT2), (1, -1, SQRT2), (-1, 1, SQRT2), (-1, -1, SQRT2)]
 
 

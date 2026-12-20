@@ -90,3 +90,13 @@ def doors_found(events, which: str = "door_crossing") -> list[dict]:
         lat, along = (abs(y - m), abs(x - c)) if axis == "x" else (abs(x - m), abs(y - c))
         out.append({"t": t, "door": name, "centre": [x, y], "lateral_err_m": round(lat, 4), "along_err_m": round(along, 4)})
     return out
+
+
+def gap_kind(x: float, y: float) -> str:
+    """'door' inside any door zone (door crossing rule), else 'open' (open-space planning; user 2026-12-20: report the
+    minimum prop-wall gap everywhere, not only at doors)."""
+    for n in W.DOORS:
+        x0, x1, y0, y1 = W.door_zone(n)
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return "door"
+    return "open"

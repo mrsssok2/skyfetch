@@ -108,7 +108,7 @@ else
   done
   [ $slam_ok = 1 ] || { echo "slam_toolbox activation failed"; cat "$out/slam_lifecycle.txt"; exit 6; }
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
-     -p door_align_crossing:=${DOOR_ALIGN:-false}" \
+     -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false}" \
     > "$out/run.log" 2>&1
   rc=$?
   grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000

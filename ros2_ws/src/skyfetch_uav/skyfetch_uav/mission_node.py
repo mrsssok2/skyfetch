@@ -5,7 +5,7 @@ Inputs:  /uav/map (OccupancyGrid, slam_toolbox) -> mission grid (0.1 m); PX4 odo
          /uav/gt_odom (Gazebo ground truth: ONLY for measuring + the NeverMonitor, never for control).
 Outputs: PX4 offboard setpoints / commands; TF uav/odom -> uav/base_link (from PX4 odometry, ENU) + static
          uav/base_link -> uav/lidar_link; JSON result at `out` when the mission is DONE and the drone is disarmed.
-Flag door_align_crossing comes from the ROS parameter of the same name (default false = config/flags.yaml default);
+Flags door_align_crossing and surface_clearance_planning come from the ROS parameters of the same names (default false = config/flags.yaml default);
 doors are detected on a 0.05 m copy of the SLAM map (mission.door_map), legs planned on the 0.1 m mission grid.
 Safety: on the first never-event (NeverMonitor, ground truth) the mission e-stops = PX4 land (never a motor cut), and the
 run is reported as stopped. Contacts: /skyfetch_lab/wall_contacts (bridged), attributed to door crossings (s3_report).
@@ -34,7 +34,7 @@ from skyfetch_core.flight import Flight
 from skyfetch_core.mission import Mission
 from skyfetch_core.occupancy import coverage, fill_grid
 from skyfetch_core.safety import SafetyFilter
-from skyfetch_core.s3_report import crossings, doors_found, rooms_explored
+from skyfetch_core.s3_report import crossings, doors_found, gap_kind, rooms_explored
 from skyfetch_core.scoring import NeverMonitor
 from skyfetch_uav.px4_ros import Px4Ros
 
@@ -49,7 +49,8 @@ class MissionNode(Node):
         self.declare_parameter("ask_color", "red")
         self.declare_parameter("wall_timeout_s", 3000.0)
         self.declare_parameter("door_align_crossing", False)
-        self.overrides = {"door_align_crossing": bool(self.get_parameter("door_align_crossing").value)}
+        self.declare_parameter("surface_clearance_planning", False)
+        self.overrides = {k: bool(self.get_parameter(k).value) for k in ("door_align_crossing", "surface_clearance_planning")}
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
         self.scfg = load_safety()
@@ -78,6 +79,7 @@ class MissionNode(Node):
         self.t_start = None
         self.done = False
         self.min_wall = (float("inf"), None)
+        self.min_wall_by = {"door": (float("inf"), None), "open": (float("inf"), None)}   # prop-wall gap per kind
         self.tf = TransformBroadcaster(self)
         st = TransformStamped()
         st.header.frame_id, st.child_frame_id = "uav/base_link", "uav/lidar_link"
@@ -195,6 +197,9 @@ class MissionNode(Node):
             dw = W.dist_to_walls(gx, gy) - W.UAV_RADIUS_M
             if gz > 0.3 and dw < self.min_wall[0]:
                 self.min_wall = (round(dw, 3), (round(gx, 2), round(gy, 2), round(gz, 2)))
+            kind = gap_kind(gx, gy)
+            if gz > 0.3 and dw < self.min_wall_by[kind][0]:
+                self.min_wall_by[kind] = (round(dw, 3), (round(gx, 2), round(gy, 2), round(gz, 2)), round(t, 2))
             if self.mission.state in ("LANDING", "LAND_APPROACH", "RETURN") and not s["landed"]:
                 self.land_trace.append((round(t, 2), round(gz, 3), round(vz, 3)))
             if len(self.trace) == 0 or t - self.trace[-1][0] >= 0.5:
@@ -227,7 +232,7 @@ class MissionNode(Node):
              "wall_s": round(time.time() - self.wall0, 1), "maps_received": self.maps,
              "rtf": {"n": len(self.rtf), "mean": round(sum(self.rtf) / len(self.rtf), 3) if self.rtf else None,
                      "min": min(self.rtf) if self.rtf else None, "max": max(self.rtf) if self.rtf else None},
-             "never": self.never.events, "min_wall_clearance_m": self.min_wall, "safety_stop": self.safety_stop,
+             "never": self.never.events, "min_wall_clearance_m": self.min_wall, "min_wall_gap_by_kind": self.min_wall_by, "safety_stop": self.safety_stop,
              "flags": self.overrides, "floor_since": self.floor_since, "px4_landed_at": self.px4_landed_at}
         if m:
             truth_free = {k for k, v in enumerate(self.truth.cells) if v == G.FREE}
@@ -268,7 +273,7 @@ class MissionNode(Node):
             json.dump(r, fh, indent=1)
         self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
             "why", "result", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
-            "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "px4_vs_gt_max_m", "rooms",
+            "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "min_wall_gap_by_kind", "px4_vs_gt_max_m", "rooms",
             "contact_msgs_total")}))
 
 
