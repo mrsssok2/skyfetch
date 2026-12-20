@@ -18,6 +18,7 @@ import math
 import time
 
 import rclpy
+import rclpy.time
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 from sensor_msgs.msg import LaserScan
@@ -25,7 +26,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ros_gz_interfaces.msg import Contacts
 from rosgraph_msgs.msg import Clock
-from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+from tf2_ros import Buffer, StaticTransformBroadcaster, TransformBroadcaster, TransformListener
 
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
@@ -36,6 +37,7 @@ from skyfetch_core.occupancy import coverage, fill_grid
 from skyfetch_core.safety import SafetyFilter
 from skyfetch_core.s3_report import crossings, doors_found, gap_kind, rooms_explored
 from skyfetch_core.scoring import NeverMonitor
+from skyfetch_core.slam_diag import SlamDiag
 from skyfetch_uav.px4_ros import Px4Ros
 
 LIDAR_Z = 0.15
@@ -74,6 +76,9 @@ class MissionNode(Node):
         self.scans = 0
         self.land_trace = []
         self.maps = 0
+        self.diag = SlamDiag(period_s=0.5, map_every_s=10.0)   # explore run 5: SLAM map->odom + maps over time
+        self.tf_buf = Buffer()
+        self.tf_listen = TransformListener(self.tf_buf, self)
         self.rtf, self.last_clock = [], None
         self.wall0 = time.time()
         self.t_start = None
@@ -160,8 +165,21 @@ class MissionNode(Node):
         self.tf.sendTransform(tr)
 
     # ---- main loop ----------------------------------------------------------------------------------------------
+    def record_slam(self, t: float) -> None:
+        """Diagnostics only (the mission never reads them)."""
+        if self.diag.want_tf(t):
+            try:
+                tr = self.tf_buf.lookup_transform("map", "uav/odom", rclpy.time.Time())
+                q = tr.transform.rotation
+                self.diag.add_tf(t, ((tr.transform.translation.x, tr.transform.translation.y), (q.x, q.y, q.z, q.w)))
+            except Exception as e:                       # noqa: BLE001 - kept as a failed sample
+                self.diag.add_tf(t, None, str(e))
+        if self.maps and self.diag.want_map(t):
+            self.diag.add_map(t, self.fine, self.gt[1:] if self.gt is not None else None)
+
     def tick(self):
         t = self.now()
+        self.record_slam(t)
         if time.time() - self.wall0 > self.get_parameter("wall_timeout_s").value:
             self.finish("wall timeout")
             return
@@ -252,6 +270,7 @@ class MissionNode(Node):
         r["crossings"] = crossings(self.door_track, self.contacts)
         r["maps"] = {k: {"w": g.w, "h": g.h, "res": g.res, "origin": g.origin, "cells": g.cells}   # for analysis
                      for k, g in (("mission_0.1", self.grid), ("doors_0.05", self.fine))}
+        r["slam_diag"] = {"summary": self.diag.summary(), "tf": self.diag.tf, "maps": self.diag.maps}
         r["contact_msgs_total"] = len(self.contacts)
         r["contacts"] = self.contacts[:100]
         if self.gt is not None:

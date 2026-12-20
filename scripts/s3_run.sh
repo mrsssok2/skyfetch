@@ -91,7 +91,7 @@ else
   dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan > $cin/bridge_scan.log 2>&1"
   dxd "ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
        --params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_toolbox.yaml \
-       -p use_sim_time:=true -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
+       -p use_sim_time:=true -p debug_logging:=${SLAM_DEBUG:-false} -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
   # slam_toolbox (Jazzy) is a lifecycle node: started with `ros2 run` it stays unconfigured and never maps
   # (INC-2026-12-20-06); gurdy2 started it from a launch file that activates it
   # explore run 3 (attempt 1): `lifecycle get` saw the node but the next CLI call got "Node not found" (discovery race,
