@@ -265,6 +265,9 @@ class MissionNode(Node):
             r["door_events"] = [e for e in m.events if e[1].startswith("door") or e[1] in ("mission_stopped", "no_path_home")]
             r["snapshots"] = m.snapshots
             r["closed_doors"] = m.closed_doors
+            ok, rooms, nfr = m.search_status()
+            r["search"] = {"complete": ok, "unreached_rooms": rooms, "frontier_cells_in_fence": nfr,
+                           "reported_unreached": m.unreached_rooms}
             r["rooms"] = rooms_explored(self.truth, self.grid)
             r["doors_found"] = doors_found(m.events)
             r["flight_events"] = [e for e in m.f.events if e[1] != "clamp"][-40:]
@@ -293,7 +296,7 @@ class MissionNode(Node):
         with open(self.out, "w") as fh:
             json.dump(r, fh, indent=1)
         self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
-            "why", "result", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
+            "why", "result", "search", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
             "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "min_wall_gap_by_kind", "px4_vs_gt_max_m", "rooms",
             "contact_msgs_total")}))
 

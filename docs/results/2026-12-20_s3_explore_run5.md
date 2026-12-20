@@ -6,7 +6,9 @@
 - slam_toolbox `debug_logging` on.
 - Recording: map→uav/odom every 0.5 s and the 0.05 m map every 10 s, in `explore.json` → `slam_diag`.
 
-**Outcome:** mission complete. Explore, NOT_FOUND, return, then landed and disarmed **0.034 m from the pad** (PX4 landing detected at 204.3 s). No safety violation, 0 contacts (probe 0 → 979). Map again corrupted (670 false occupied cells), room C 63.5 %.
+**Correction (2026-12-20, INC-2026-12-20-15):** "mission complete" below is wrong for the search. The mission REPORTED NOT_FOUND, but the search was incomplete: room C 63.5 % known, 16 frontier cells left inside the geofence. With the INC-15 fix this would be SEARCH_INCOMPLETE.
+
+**Outcome:** flight complete (the search was not: see the correction). Explore, NOT_FOUND, return, then landed and disarmed **0.034 m from the pad** (PX4 landing detected at 204.3 s). No safety violation, 0 contacts (probe 0 → 979). Map again corrupted (670 false occupied cells), room C 63.5 %.
 
 ## SLAM cause: CONFIRMED wrong match (INC-2026-12-20-12)
 The odometry is exact (PX4 EV = simulator ground truth), so map→uav/odom should stay at zero. The measurements:

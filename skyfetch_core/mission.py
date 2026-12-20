@@ -16,7 +16,7 @@ from skyfetch_core.door_graph import (escape_start, find_doors, open_space_mask,
                                       portals)
 from skyfetch_core.doors import align_path
 from skyfetch_core.flags import flag
-from skyfetch_core.explorer import Explorer, footprint_cells
+from skyfetch_core.explorer import Explorer, footprint_cells, frontier_cells
 from skyfetch_core.flight import Flight
 from skyfetch_core.locator import TargetTracker
 from skyfetch_core.planner import plan
@@ -24,6 +24,7 @@ from skyfetch_core.safety import ALLOW, CLAMP, DESCEND, LAND, MOVE_AWAY, REFUSE,
 from skyfetch_core.ugv_fetch import FetchGoal
 
 FETCHED, NOT_FOUND, REFUSED, ABORTED = "FETCHED", "NOT_FOUND", "REFUSED", "ABORTED"
+SEARCH_INCOMPLETE = "SEARCH_INCOMPLETE"   # the target was not found AND the search did not cover everything (INC-15)
 
 
 class Mission:
@@ -34,6 +35,7 @@ class Mission:
         self.surface_clear = flag("surface_clearance_planning", overrides)
         self.door_edges = flag("door_passage_edges", overrides)   # doors = passage edges (INC-2026-12-20-13)
         self._doors_cache = (None, [])
+        self.unreached_rooms: list = []           # rooms the search did not cover (with SEARCH_INCOMPLETE)
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
@@ -112,11 +114,25 @@ class Mission:
         return self.explorer.next_goal(self.map, self.blocked(), self.seen, xy)
 
     def doors(self):
-        """All doors in the fine map (cached per map update)."""
+        """All doors in the fine map (cached per map update). Candidates whose centre or either end point
+        (door_approach_m along the normal) lies outside the geofence are ignored (explore run 7: a false door in the
+        south outer wall line)."""
         fine = self.door_map if self.door_map is not None else self.map
         key = hash(tuple(fine.cells))                      # content, not identity: the mock updates cells in place
         if self._doors_cache[0] != key:
-            self._doors_cache = (key, find_doors(fine, self.cfg["uav"]))
+            x0, x1, y0, y1 = self.s.fence
+            L = self.cfg["uav"]["door_approach_m"]
+
+            def inside(p):
+                return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
+
+            kept = []
+            for d in find_doors(fine, self.cfg["uav"]):
+                c, n = d.centre, d.normal
+                ends = [(c[0] + s * n[0] * L, c[1] + s * n[1] * L) for s in (-1.0, 1.0)]
+                if all(inside(p) for p in ends) and W.room_of(*ends[0]) is not None:
+                    kept.append(d)
+            self._doors_cache = (key, kept)
         return self._doors_cache[1]
 
     def door_graph(self, extra=()):
@@ -414,16 +430,16 @@ class Mission:
             return
         if self.t - (self.explore_t0 or self.t) > self.cfg["uav"]["explore_max_s"]:
             self._ev("explore_timeout", "")
-            self._end_search(NOT_FOUND); return
+            self._end_search(NOT_FOUND, "explore_timeout"); return
         g = self._explore_goal(st.xy)
         if g is None:
-            self._end_search(NOT_FOUND); return
+            self._end_search(NOT_FOUND, "no reachable goal"); return
         kind, x, y, hd = g
         if not self._fly_to((x, y)):
             self.explorer.blacklist.append((x, y))
             self.fail_count += 1
             if self.fail_count > 20:
-                self._end_search(NOT_FOUND)
+                self._end_search(NOT_FOUND, "plan failures")
             return
         self.goal = g
         self._set("EXPLORE_GO")
@@ -469,7 +485,37 @@ class Mission:
             self.after_land = "ugv"
             self._go_home()
 
-    def _end_search(self, result: str) -> None:
+    def search_status(self):
+        """(complete, unreached rooms, frontier cells inside the geofence) from the drone's OWN map and camera
+        coverage: complete = no frontier cell inside the geofence and every room interior camera-seen >=
+        search_room_min_seen_frac (INC-2026-12-20-15)."""
+        u, g = self.cfg["uav"], self.map
+        x0, x1, y0, y1 = self.s.fence
+        inset, need = u["search_room_inset_m"], u["search_room_min_seen_frac"]
+        fr = []
+        for k in frontier_cells(g):
+            x, y = g.to_world(k % g.w, k // g.w)
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                fr.append((x, y))
+        rooms = []
+        for name, (rx0, rx1, ry0, ry1) in W.ROOMS.items():
+            cells = [k for k in range(len(g.cells))
+                     if rx0 + inset <= g.to_world(k % g.w, k // g.w)[0] <= rx1 - inset
+                     and ry0 + inset <= g.to_world(k % g.w, k // g.w)[1] <= ry1 - inset]
+            frac = sum(1 for k in cells if k in self.seen) / len(cells) if cells else 1.0
+            if frac < need or any(rx0 <= x <= rx1 and ry0 <= y <= ry1 for x, y in fr):
+                rooms.append(name)
+        return (not fr and not rooms), sorted(rooms), len(fr)
+
+    def _end_search(self, result: str, why: str = "") -> None:
+        if result == NOT_FOUND:
+            ok, rooms, nfr = self.search_status()
+            if ok:
+                self._ev("search_complete", why)
+            else:                                    # never claim NOT_FOUND for a search that did not cover everything
+                result = SEARCH_INCOMPLETE
+                self.unreached_rooms = rooms
+                self._ev("search_incomplete", f"rooms={','.join(rooms)} frontiers={nfr} why={why}")
         self.result = result
         self.after_land = "done"
         self.f.hold(); self.f.fixed_yaw = None
@@ -507,7 +553,10 @@ class Mission:
             self._set("UGV")
         else:
             if self.ask and self.result is None:
-                self.result = NOT_FOUND if self.target is None else ABORTED
+                if self.target is None:
+                    self._end_search(NOT_FOUND, "landed before the search ended")   # NOT_FOUND only if complete
+                else:
+                    self.result = ABORTED
             self._set("DONE")
 
     def _s_ugv(self, st) -> None:
