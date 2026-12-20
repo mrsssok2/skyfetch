@@ -94,9 +94,19 @@ else
        -p use_sim_time:=true -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
   # slam_toolbox (Jazzy) is a lifecycle node: started with `ros2 run` it stays unconfigured and never maps
   # (INC-2026-12-20-06); gurdy2 started it from a launch file that activates it
-  for i in $(seq 30); do dx "ros2 lifecycle get /slam_toolbox 2>/dev/null | grep -q unconfigured" && break; sleep 1; done
-  dx "ros2 lifecycle set /slam_toolbox configure && ros2 lifecycle set /slam_toolbox activate" > "$out/slam_lifecycle.txt" 2>&1 \
-    || { echo "slam_toolbox activation failed"; cat "$out/slam_lifecycle.txt"; exit 6; }
+  # explore run 3 (attempt 1): `lifecycle get` saw the node but the next CLI call got "Node not found" (discovery race,
+  # not confirmed) -> step through the states with retries, every answer logged, until active (max 60 s)
+  slam_ok=0
+  for i in $(seq 30); do
+    s=$(dx "ros2 lifecycle get /slam_toolbox 2>&1" | tail -1); echo "$(date +%s) get: $s" >> "$out/slam_lifecycle.txt"
+    case "$s" in
+      active*) slam_ok=1; break ;;
+      unconfigured*) dx "ros2 lifecycle set /slam_toolbox configure" >> "$out/slam_lifecycle.txt" 2>&1 || true ;;
+      inactive*) dx "ros2 lifecycle set /slam_toolbox activate" >> "$out/slam_lifecycle.txt" 2>&1 || true ;;
+    esac
+    sleep 2
+  done
+  [ $slam_ok = 1 ] || { echo "slam_toolbox activation failed"; cat "$out/slam_lifecycle.txt"; exit 6; }
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
      -p door_align_crossing:=${DOOR_ALIGN:-false}" \
     > "$out/run.log" 2>&1
