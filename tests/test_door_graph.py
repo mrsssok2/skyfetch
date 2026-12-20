@@ -194,3 +194,63 @@ def test_door_cache_follows_in_place_map_updates():
     for k, v in enumerate(t.cells):
         g.cells[k] = v                                        # in place
     assert len(m.doors()) == 4
+
+
+# ---- explore run 7 (INC-2026-12-20-14): start inside the clearance band ------------------------------------------
+def _run7():
+    d = json.loads((DATA / "s3_run7_no_path_home.json").read_text())
+    return d, _grid(d["mission"]), _grid(d["doors"])
+
+
+def test_run7_home_is_reachable_from_a_start_inside_the_clearance_band():
+    """The LOOK turn drifted the drone to (2.32, 4.56), inside the 0.53 m band next to door D-A; A* could not leave
+    the start cell (7 of 8 neighbours blocked) -> explorer 'done' and no path home. Now: a straight escape to the
+    nearest passable cell (0.111 m here), then the plan."""
+    d, g, f = _run7()
+    doors = find_doors(f, U)
+    b = open_space_mask(g, _surface_no_carving(g), doors)
+    ps = portals(g, b, doors, U)
+    xy = tuple(d["xy"])
+    ix, iy = g.to_cell(*xy)
+    assert b[iy * g.w + ix]                                   # the start really is inside the band
+    wps, used = plan_through_doors(g, b, xy, W.PAD, ps, U)
+    assert wps is not None and [_true_door(u["centre"]) for u in used] == ["D-A"]
+    assert wps[0][:2] == xy
+    esc = wps[1][:2]
+    ex, ey = g.to_cell(*esc)
+    assert not b[ey * g.w + ex] and math.dist(esc, xy) <= U["start_escape_max_m"] + 1e-9
+
+
+def test_escape_is_refused_when_too_far_or_through_a_wall():
+    from skyfetch_core.door_graph import escape_start
+    g, _ = _maps("truth")
+    b = _surface_no_carving(g)
+    assert escape_start(g, b, (2.0, 0.2), U) is None                   # 0.33 m from passable: more than 0.3 m
+    p = escape_start(g, b, (2.0, 0.35), U)                             # 0.18 m to passable
+    assert p is not None and p[1] > 0.35
+    occ = [v == G.OCC for v in g.cells]
+    assert all(not occ[g.to_cell(2.0, 0.35 + (p[1] - 0.35) * k / 10)[1] * g.w + g.to_cell(2.0, 0.35)[0]]
+               for k in range(11))
+    # a passable cell exists 0.2 m away but only through the wall (other side of the A-B wall): refused
+    b2 = list(b)
+    for k in range(len(b2)):
+        x, y = g.to_world(k % g.w, k // g.w)
+        if x < 4.0:
+            b2[k] = True
+    q = escape_start(g, b2, (3.6, 3.0), U)
+    assert q is None or q[0] < 4.0
+
+
+def test_explorer_finds_goals_from_a_start_inside_the_band():
+    from skyfetch_core import frames
+    from skyfetch_core.flight import Flight
+    from skyfetch_core.mission import Mission
+    from skyfetch_core.px4_mock import Px4Mock
+    from skyfetch_core.safety import SafetyFilter
+    d, g, f = _run7()
+    fl = Flight(Px4Mock(frames.enu_to_ned((d["xy"][0], d["xy"][1], 1.0))), SafetyFilter(), CFG)
+    on = {"door_align_crossing": True, "surface_clearance_planning": True, "door_passage_edges": True}
+    m = Mission(fl, fl.safety, CFG, g, overrides=on)
+    m.door_map = f
+    assert m._explore_goal(fl.state().xy) is not None
+    assert m._fly_to(W.PAD)

@@ -12,7 +12,8 @@ from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.camera import Camera
 from skyfetch_core.door_scan import DoorGate
-from skyfetch_core.door_graph import find_doors, open_space_mask, plan_through_doors, portal_links, portals
+from skyfetch_core.door_graph import (escape_start, find_doors, open_space_mask, plan_through_doors, portal_links,
+                                      portals)
 from skyfetch_core.doors import align_path
 from skyfetch_core.flags import flag
 from skyfetch_core.explorer import Explorer, footprint_cells
@@ -100,6 +101,15 @@ class Mission:
             return G.blocked_mask_surface(self.map, u["wall_surface_clearance_m"], self.clear, narrow,
                                           True, self._discs() + closed)
         return G.blocked_mask(self.map, self.clear, True, self._discs() + closed)
+
+    def _explore_goal(self, xy):
+        if self.door_edges:
+            mask, ps = self.door_graph()
+            esc = escape_start(self.map, mask, xy, self.cfg["uav"])   # a start inside the band (INC-14)
+            if esc is None:
+                return None
+            return self.explorer.next_goal(self.map, mask, self.seen, esc, portal_links(self.map, ps))
+        return self.explorer.next_goal(self.map, self.blocked(), self.seen, xy)
 
     def doors(self):
         """All doors in the fine map (cached per map update)."""
@@ -405,11 +415,7 @@ class Mission:
         if self.t - (self.explore_t0 or self.t) > self.cfg["uav"]["explore_max_s"]:
             self._ev("explore_timeout", "")
             self._end_search(NOT_FOUND); return
-        if self.door_edges:
-            mask, ps = self.door_graph()
-            g = self.explorer.next_goal(self.map, mask, self.seen, st.xy, portal_links(self.map, ps))
-        else:
-            g = self.explorer.next_goal(self.map, self.blocked(), self.seen, st.xy)
+        g = self._explore_goal(st.xy)
         if g is None:
             self._end_search(NOT_FOUND); return
         kind, x, y, hd = g

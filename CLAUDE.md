@@ -154,5 +154,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-20 user: option c (design.md §12.12): doors = passage edges approach -> exit in the door-crossing mode, 0.53 m clearance everywhere else, no reduced clearance; flag `door_passage_edges` (default OFF), INC-13 logged with the fix. Mock dev 3/3 with all flags (d02: 6 crossings measured + aligned). 162 host tests. Explore run 7 next.
 
+- 2026-12-20 S3 explore run 7 STOPPED (GAZEBO, n=1, all four flags ON; `docs/results/2026-12-20_s3_explore_run7.md`): D-A crossed through its door edge 0.0094 m, 0 contacts; then LOOK drift put the planning start inside the 0.53 m band (gap 0.145) -> explorer "done" + no_path_home, landed 3.70 m from the pad (room D, beside D-A). INC-14 fixed + tested (straight escape to the nearest passable cell <= 0.3 m, never through a wall), NOT flown. 165 host tests.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

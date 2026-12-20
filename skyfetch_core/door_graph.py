@@ -188,14 +188,46 @@ def _leg_points(g, mask, cells, start_xy, end_xy):
     return pts
 
 
+def escape_start(g: G.Grid, mask: list[bool], xy, u: dict):
+    """The point to plan from: xy itself when its cell is passable; else the nearest passable cell centre within
+    start_escape_max_m whose straight line from xy crosses no occupied cell; None if there is none.
+    (Explore run 7: the LOOK turn drifted the drone 0.11 m into the clearance band next to a door; A* could not
+    leave the start cell, INC-2026-12-20-14.)"""
+    ix, iy = g.to_cell(*xy)
+    if not g.inside(ix, iy):
+        return None
+    if not mask[iy * g.w + ix]:
+        return tuple(xy)
+    rmax = u.get("start_escape_max_m", 0.3)
+    r = int(math.ceil(rmax / g.res)) + 1
+    occ = [v == G.OCC for v in g.cells]
+    cands = []
+    for dx in range(-r, r + 1):
+        for dy in range(-r, r + 1):
+            jx, jy = ix + dx, iy + dy
+            if not g.inside(jx, jy) or mask[jy * g.w + jx]:
+                continue
+            p = g.to_world(jx, jy)
+            dist = math.dist(p, xy)
+            if dist <= rmax + 1e-9:
+                cands.append((dist, p))
+    for _, p in sorted(cands):
+        if G.line_clear(g, occ, tuple(xy), p):
+            return p
+    return None
+
+
 def plan_through_doors(g: G.Grid, mask: list[bool], start_xy, goal_xy, ps: list[dict], u: dict, snap_m: float = 0.3):
     """-> (waypoints, used) or (None, []). Waypoints: plain (x, y) on open-space legs; each door edge as
     (approach, None, align_tol, "approach", door), (centre, cross_speed, None, "door"), (exit, cross_speed, None,
     "exit") with door = {"centre", "normal" (direction of travel), "width"}."""
     goal = nearest_passable(g, mask, goal_xy, snap_m)
-    start = g.to_cell(*start_xy)
-    if goal is None or not g.inside(*start):
+    origin = tuple(start_xy)
+    esc = escape_start(g, mask, origin, u)
+    if goal is None or esc is None:
         return None, []
+    start_xy = esc                                              # == origin unless the start is inside the band
+    start = g.to_cell(*start_xy)
     b = list(mask)
     b[start[1] * g.w + start[0]] = False
     links = portal_links(g, ps)
@@ -228,4 +260,6 @@ def plan_through_doors(g: G.Grid, mask: list[bool], start_xy, goal_xy, ps: list[
     out += leg if not out else leg[1:]
     if not out or out[0][:2] != tuple(start_xy):
         out.insert(0, tuple(start_xy))
+    if out[0][:2] != origin:
+        out.insert(0, origin)                                   # the straight escape move comes first
     return out, used

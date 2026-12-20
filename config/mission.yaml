@@ -5,6 +5,7 @@ uav:
   cruise_speed_mps: 0.5
   setpoint_rate_hz: 20
   wall_clearance_m: 0.45       # planner clearance from occupied cell centres (x500 half-span 0.38 m + margin); with surface_clearance_planning: door throats only
+  start_escape_max_m: 0.3      # flag door_passage_edges: a start inside the clearance band (tracking / LOOK-turn drift) first moves straight to the nearest passable cell within this, never through a wall cell (explore run 7: 0.111 m, INC-2026-12-20-14)
   wall_surface_clearance_m: 0.53  # flag surface_clearance_planning: from the wall SURFACE (occupied cell edges) = 0.38 half-span + 0.15 tracking margin (cross-track p99, explore run 3 ulog, n = 3037; max 0.216)
   obstacle_guard_m: 0.40       # carrot never closer than this to a known occupied cell centre
   keepout_margin_m: 0.15       # planner keep-out = safety distance + this
