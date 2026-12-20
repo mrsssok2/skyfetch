@@ -63,6 +63,29 @@ def _samples(pts, step: float):
 
 
 def find_doorways(g: G.Grid, pts, narrow_m: float) -> list[Doorway]:
+    """Doors along the path, in path order. Detections closer than narrow_m / 2 are ONE door (merged: mean centre,
+    mean normal, min width): a noisy SLAM map can split one door's narrow stretch in two (INC-2026-12-20-07)."""
+    return _merge(_detect(g, pts, narrow_m), narrow_m / 2)
+
+
+def _merge(doors: list[Doorway], within_m: float) -> list[Doorway]:
+    out: list[list[Doorway]] = []
+    for d in doors:
+        if out and math.dist(out[-1][-1].centre, d.centre) < within_m:
+            out[-1].append(d)
+        else:
+            out.append([d])
+    merged = []
+    for grp in out:
+        n = len(grp)
+        cx, cy = sum(d.centre[0] for d in grp) / n, sum(d.centre[1] for d in grp) / n
+        nx, ny = sum(d.normal[0] for d in grp), sum(d.normal[1] for d in grp)
+        k = math.hypot(nx, ny) or 1.0
+        merged.append(Doorway((round(cx, 4), round(cy, 4)), (nx / k, ny / k), min(d.width for d in grp)))
+    return merged
+
+
+def _detect(g: G.Grid, pts, narrow_m: float) -> list[Doorway]:
     if len(pts) < 2:
         return []
     cap = narrow_m                                   # any side longer than this already makes the gap "not narrow"
@@ -137,11 +160,19 @@ def _leg(g, blocked, clear, a, b):
     return list(pts[:-1]) + [b]
 
 
-def align_path(g: G.Grid, blocked, pts, u: dict):
+def _fail(pts, report, why: str):
+    if report is not None:
+        report.append(why)
+    return pts, []
+
+
+def align_path(g: G.Grid, blocked, pts, u: dict, detect_grid: G.Grid | None = None, report: list | None = None):
     """Rebuild a planner path for door crossings. Returns (waypoints, doors); doors = [{"index" of the centre waypoint,
-    "centre", "normal", "width"}]. Without doors (or when a leg cannot be planned) the input path is returned."""
+    "centre", "normal", "width"}]. Without doors (or when a leg cannot be planned) the input path is returned.
+    detect_grid: a finer map for finding the doors (the SLAM map at its own resolution): on the coarse planning grid
+    a rounded jamb cell can shift the door centre sideways by up to half a cell; legs are still planned on g."""
     pts = [tuple(p[:2]) for p in pts]
-    doors = find_doorways(g, pts, u["door_narrow_m"])
+    doors = find_doorways(detect_grid if detect_grid is not None else g, pts, u["door_narrow_m"])
     if not doors:
         return pts, []
     clear, L = u["wall_clearance_m"], u["door_approach_m"]
@@ -149,12 +180,14 @@ def align_path(g: G.Grid, blocked, pts, u: dict):
     out, info, cur = [pts[0]], [], pts[0]
     for d in doors:
         if not _passable(g, blocked, d.centre):
-            return pts, []
+            return _fail(pts, report, f"door centre {d.centre} not passable")
         a = _along(g, blocked, d.centre, d.normal, -1.0, L)
         b = _along(g, blocked, d.centre, d.normal, +1.0, L)
+        if a is None or b is None:
+            return _fail(pts, report, f"no approach/exit point for door {d.centre}")
         leg = _leg(g, blocked, clear, cur, a)
         if leg is None:
-            return pts, []
+            return _fail(pts, report, f"no leg to the approach of door {d.centre}")
         out += leg[1:-1]
         out.append((a[0], a[1], None, tol, "approach"))
         out.append((d.centre[0], d.centre[1], v, None, "door"))
@@ -163,6 +196,6 @@ def align_path(g: G.Grid, blocked, pts, u: dict):
         cur = b
     leg = _leg(g, blocked, clear, cur, pts[-1])
     if leg is None:
-        return pts, []
+        return _fail(pts, report, "no leg from the last exit to the goal")
     out += leg[1:]
     return out, info

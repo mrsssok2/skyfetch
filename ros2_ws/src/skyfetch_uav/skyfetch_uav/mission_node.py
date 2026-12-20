@@ -4,6 +4,10 @@ Inputs:  /uav/map (OccupancyGrid, slam_toolbox) -> mission grid (0.1 m); PX4 odo
          /uav/gt_odom (Gazebo ground truth: ONLY for measuring + the NeverMonitor, never for control).
 Outputs: PX4 offboard setpoints / commands; TF uav/odom -> uav/base_link (from PX4 odometry, ENU) + static
          uav/base_link -> uav/lidar_link; JSON result at `out` when the mission is DONE and the drone is disarmed.
+Flag door_align_crossing comes from the ROS parameter of the same name (default false = config/flags.yaml default);
+doors are detected on a 0.05 m copy of the SLAM map (mission.door_map), legs planned on the 0.1 m mission grid.
+Safety: on the first never-event (NeverMonitor, ground truth) the mission e-stops = PX4 land (never a motor cut), and the
+run is reported as stopped. Contacts: /skyfetch_lab/wall_contacts (bridged), attributed to door crossings (s3_report).
 Camera: S3 has no detector; on_camera() is called at the camera rate to book the floor the camera WOULD cover
 (geometry only, nothing is rendered). Asking for a target that is not in the world = explore everything, NOT_FOUND,
 return, land (the d02 pattern).
@@ -17,6 +21,7 @@ from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from ros_gz_interfaces.msg import Contacts
 from rosgraph_msgs.msg import Clock
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
@@ -27,6 +32,7 @@ from skyfetch_core.flight import Flight
 from skyfetch_core.mission import Mission
 from skyfetch_core.occupancy import coverage, fill_grid
 from skyfetch_core.safety import SafetyFilter
+from skyfetch_core.s3_report import crossings, doors_found, rooms_explored
 from skyfetch_core.scoring import NeverMonitor
 from skyfetch_uav.px4_ros import Px4Ros
 
@@ -40,6 +46,8 @@ class MissionNode(Node):
         self.declare_parameter("ask_class", "can")
         self.declare_parameter("ask_color", "red")
         self.declare_parameter("wall_timeout_s", 3000.0)
+        self.declare_parameter("door_align_crossing", False)
+        self.overrides = {"door_align_crossing": bool(self.get_parameter("door_align_crossing").value)}
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
         self.scfg = load_safety()
@@ -47,6 +55,11 @@ class MissionNode(Node):
         self.px4 = Px4Ros(self, "uav")
         self.truth = G.truth_grid()
         self.grid = G.Grid(self.truth.w, self.truth.h, self.truth.res, self.truth.origin)
+        f = G.truth_grid(0.05)
+        self.fine = G.Grid(f.w, f.h, f.res, f.origin)            # SLAM resolution, for door detection only
+        self.door_track = []               # (t, gx, gy, gz) at the control rate: door crossings
+        self.contacts = []                 # (t, [collision pairs])
+        self.safety_stop = None
         self.mission = None
         self.never = NeverMonitor(self.scfg)
         self.gt = None
@@ -69,6 +82,7 @@ class MissionNode(Node):
         self.create_subscription(OccupancyGrid, "/uav/map", self.on_map, 1)
         self.create_subscription(Odometry, "/uav/gt_odom", self.on_gt, 20)
         self.create_subscription(Clock, "/clock", self.on_clock, 10)
+        self.create_subscription(Contacts, "/skyfetch_lab/wall_contacts", self.on_contacts, 50)
         self.create_timer(self.dt, self.tick)
         self.create_timer(1.0 / self.cfg["camera"]["rate_hz"], self.on_camera_timer)
 
@@ -84,6 +98,7 @@ class MissionNode(Node):
     def on_map(self, m: OccupancyGrid):
         i = m.info
         fill_grid(self.grid, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
+        fill_grid(self.fine, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
         self.maps += 1
 
     def on_gt(self, m: Odometry):
@@ -92,6 +107,11 @@ class MissionNode(Node):
         if self.gt is not None and t > self.gt[0]:
             self.gt_prev = self.gt
         self.gt = (t, p.x, p.y, p.z)
+
+    def on_contacts(self, m):
+        names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
+        if names:
+            self.contacts.append((round(self.now(), 3), names))
 
     def on_camera_timer(self):
         if self.mission is not None and self.mission.state not in ("IDLE", "DONE"):
@@ -128,8 +148,9 @@ class MissionNode(Node):
             if not (self.px4.connect() and self.px4.ready()):
                 return
             flight = Flight(self.px4, SafetyFilter(self.scfg), self.cfg)
-            self.mission = Mission(flight, flight.safety, self.cfg, self.grid)
-            self.get_logger().info("PX4 connected")
+            self.mission = Mission(flight, flight.safety, self.cfg, self.grid, overrides=self.overrides)
+            self.mission.door_map = self.fine
+            self.get_logger().info(f"PX4 connected; flags {self.overrides} (door_align={self.mission.door_align})")
         st = self.mission.f.state()
         self.publish_tf(st)
         if self.t_start is None:
@@ -145,6 +166,11 @@ class MissionNode(Node):
             vxy, vz = self.gt_vel()
             s = self.px4.status()
             self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], [], None)
+            self.door_track.append((round(t, 3), round(gx, 4), round(gy, 4), round(gz, 4)))
+            if self.never.events and self.safety_stop is None:
+                self.safety_stop = {"t": round(t, 2), "events": dict(self.never.events), "state": self.mission.state}
+                self.get_logger().error(f"SAFETY VIOLATION {self.never.events}: e-stop = land, run stopped")
+                self.mission.estop()
             dw = W.dist_to_walls(gx, gy) - W.UAV_RADIUS_M
             if gz > 0.3 and dw < self.min_wall[0]:
                 self.min_wall = (round(dw, 3), (round(gx, 2), round(gy, 2), round(gz, 2)))
@@ -166,12 +192,22 @@ class MissionNode(Node):
              "wall_s": round(time.time() - self.wall0, 1), "maps_received": self.maps,
              "rtf": {"n": len(self.rtf), "mean": round(sum(self.rtf) / len(self.rtf), 3) if self.rtf else None,
                      "min": min(self.rtf) if self.rtf else None, "max": max(self.rtf) if self.rtf else None},
-             "never": self.never.events, "min_wall_clearance_m": self.min_wall}
+             "never": self.never.events, "min_wall_clearance_m": self.min_wall, "safety_stop": self.safety_stop,
+             "flags": self.overrides}
         if m:
             truth_free = {k for k, v in enumerate(self.truth.cells) if v == G.FREE}
             r["map_coverage"] = coverage(self.truth, self.grid)
             r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
             r["events"] = m.events[-40:]
+            r["rooms"] = rooms_explored(self.truth, self.grid)
+            r["doors_found"] = doors_found(m.events)
+            r["flight_events"] = [e for e in m.f.events if e[1] != "clamp"][-40:]
+            r["align_timeouts"] = [e for e in m.f.events if e[1] == "align_timeout"]
+        r["crossings"] = crossings(self.door_track, self.contacts)
+        r["maps"] = {k: {"w": g.w, "h": g.h, "res": g.res, "origin": g.origin, "cells": g.cells}   # for analysis
+                     for k, g in (("mission_0.1", self.grid), ("doors_0.05", self.fine))}
+        r["contact_msgs_total"] = len(self.contacts)
+        r["contacts"] = self.contacts[:100]
         if self.gt is not None:
             r["final_gt"] = [round(v, 3) for v in self.gt[1:]]
             r["landing_err_m"] = round(math.hypot(self.gt[1] - W.PAD[0], self.gt[2] - W.PAD[1]), 3)
@@ -190,7 +226,8 @@ class MissionNode(Node):
             json.dump(r, fh, indent=1)
         self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
             "why", "result", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
-            "touchdown_mps", "never", "min_wall_clearance_m", "px4_vs_gt_max_m")}))
+            "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "px4_vs_gt_max_m", "rooms",
+            "contact_msgs_total")}))
 
 
 def main():

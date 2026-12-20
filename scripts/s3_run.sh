@@ -87,26 +87,33 @@ if [ "$MODE" = doorway ]; then
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 1200 python3 scripts/s3_doorway.py $cin/doorway.json --timeout 1100" > "$out/run.log" 2>&1
   rc=$?
   tail -1 "$out/run.log"
-  # positive control for the contact sensors: a 0.2 m box spawned overlapping the west wall (x -0.1..0) at y 2.0 must
-  # produce contact messages; otherwise "0 contacts" in the flight proves nothing
-  n0=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
-  dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
-      --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/contact_probe/model.sdf\" name: \"contact_probe\" \
-      pose: {position: {x: 0.05, y: 2.0, z: 0.5}}'" \
-    > "$out/contact_probe_spawn.txt" 2>&1 || true
-  sleep 4
-  n1=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
-  echo "contact_probe: wall-collision lines before=${n0:-0} after=${n1:-0} (positive control: after > before)" | tee "$out/contact_probe.txt"
 else
   dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan > $cin/bridge_scan.log 2>&1"
   dxd "ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
        --params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_toolbox.yaml \
        -p use_sim_time:=true -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
-  dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json" \
+  # slam_toolbox (Jazzy) is a lifecycle node: started with `ros2 run` it stays unconfigured and never maps
+  # (INC-2026-12-20-06); gurdy2 started it from a launch file that activates it
+  for i in $(seq 30); do dx "ros2 lifecycle get /slam_toolbox 2>/dev/null | grep -q unconfigured" && break; sleep 1; done
+  dx "ros2 lifecycle set /slam_toolbox configure && ros2 lifecycle set /slam_toolbox activate" > "$out/slam_lifecycle.txt" 2>&1 \
+    || { echo "slam_toolbox activation failed"; cat "$out/slam_lifecycle.txt"; exit 6; }
+  dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
+     -p door_align_crossing:=${DOOR_ALIGN:-false}" \
     > "$out/run.log" 2>&1
   rc=$?
-  grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-2000
+  grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000
 fi
+# positive control for the contact sensors: a 0.2 m box spawned overlapping the west wall (x -0.1..0) at y 2.0 must
+# produce contact messages; otherwise "0 contacts" in the flight proves nothing
+n0=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
+dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+    --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/contact_probe/model.sdf\" name: \"contact_probe\" \
+    pose: {position: {x: 0.05, y: 2.0, z: 0.5}}'" \
+  > "$out/contact_probe_spawn.txt" 2>&1 || true
+sleep 4
+n1=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
+echo "contact_probe: wall-collision lines before=${n0:-0} after=${n1:-0} (positive control: after > before)" | tee "$out/contact_probe.txt"
+
 set -e
 dx "gz model -m $UAV -p" > "$out/gz_pose_end.txt" 2>&1 || true
 ncontact=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)

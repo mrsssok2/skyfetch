@@ -188,3 +188,41 @@ def test_doorway_route_crosses_every_door_both_ways_inside_the_geofence(truth):
             assert W.dist_to_walls(p[0], p[1]) >= U["wall_clearance_m"] - 0.06 or W.in_door_zone(p[0], p[1])
     assert set(seen) == set(W.DOORS) and all(len(v) == 2 for v in seen.values())
     assert [r for r in ROUTE_ROOMS][0] == ROUTE_ROOMS[-1] == "A"
+
+
+def test_mock_sim_passes_the_flag_to_the_mission():
+    """The mock passed `overrides` only to the hexapod machine, so door_align_crossing could not turn on in the mock."""
+    from skyfetch_mock.sim import MockSim
+    assert MockSim([], None, overrides={"door_align_crossing": True}).mission.door_align is True
+    assert MockSim([], None).mission.door_align is False
+
+
+
+def test_one_door_detected_twice_is_crossed_once(truth, monkeypatch):
+    """S3 explore run 1 (INC-2026-12-20-07): on the SLAM map one path found door C-D twice, centres (4.14, 6.02) and
+    (4.04, 6.05) (logged). The rebuilt path exited into D, flew BACK through the door on an unaligned planner leg to
+    the second 'door' approach, and crossed again: 0.21 m off-centre, 0.021 m prop gap. Detections closer than half
+    door_narrow_m are one door."""
+    import skyfetch_core.doors as D
+    g, blocked = truth
+    logged = [D.Doorway((4.14, 6.02), (-1.0, 0.0), 1.0), D.Doorway((4.04, 6.05), (-1.0, 0.0), 0.98)]
+    monkeypatch.setattr(D, "_detect", lambda grid, pts, narrow: list(logged))
+    why = []
+    out, info = D.align_path(g, blocked, [(6.0, 6.0), (2.0, 6.0)], U, report=why)
+    assert len(info) == 1 and why == []
+    xs = [p[0] for p in out]
+    assert sum(1 for a, b in zip(xs, xs[1:]) if (a - 4.0) * (b - 4.0) < 0) == 1, out
+    c = info[0]["centre"]
+    assert abs(c[1] - 6.035) < 1e-6                      # merged: mean of the detections
+    for p in out:                                         # and nothing behind the exit point is re-entered
+        assert not (p[0] > 4.0 and out.index(p) > info[0]["index"])
+
+
+
+def test_a_door_that_cannot_be_aligned_is_reported(truth, monkeypatch):
+    import skyfetch_core.doors as D
+    g, blocked = truth
+    monkeypatch.setattr(D, "_detect", lambda grid, pts, narrow: [D.Doorway((4.0, 3.9), (1.0, 0.0), 1.0)])  # in a wall
+    why = []
+    out, info = D.align_path(g, blocked, [(2.0, 2.0), (6.0, 2.0)], U, report=why)
+    assert info == [] and len(why) == 1 and [p[:2] for p in out] == [(2.0, 2.0), (6.0, 2.0)]

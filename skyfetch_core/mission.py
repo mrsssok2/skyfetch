@@ -28,6 +28,7 @@ class Mission:
                  overrides: dict | None = None):
         self.f, self.s, self.cfg, self.map = flight, safety, cfg, grid
         self.door_align = flag("door_align_crossing", overrides)
+        self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
         self.margin = u["keepout_margin_m"]
@@ -88,7 +89,10 @@ class Mission:
         if pts is None:
             return False
         if self.door_align:
-            pts, doors = align_path(self.map, blocked, pts, self.cfg["uav"])
+            why: list = []
+            pts, doors = align_path(self.map, blocked, pts, self.cfg["uav"], detect_grid=self.door_map, report=why)
+            for w in why:
+                self._ev("door_align_failed", w)             # the planner path is flown: the door UNALIGNED
             for d in doors:
                 self._ev("door_crossing", f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
         self.f.follow(pts, self.alt if z is None else z, yaw)

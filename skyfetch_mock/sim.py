@@ -37,7 +37,8 @@ class MockSim:
         self.flight = Flight(self.px4, self.safety, self.cfg)
         self.ugv = MockUgv(ugv_xy, self.objects, self.cfg, lambda: self.mission.map, lambda: self.people, grasp_failures)
         self.machine = FetchMachine(self.ugv, self.scfg, self.cfg, overrides)
-        self.mission = Mission(self.flight, self.safety, self.cfg, self.map, UgvClient(self.machine, self.ugv))
+        self.mission = Mission(self.flight, self.safety, self.cfg, self.map, UgvClient(self.machine, self.ugv),
+                               overrides=overrides)
         self.never = NeverMonitor(self.scfg)
         self.t = 0.0
         self.cam_period = 1.0 / self.cfg["camera"]["rate_hz"]

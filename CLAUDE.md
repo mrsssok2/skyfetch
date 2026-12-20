@@ -132,6 +132,12 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - `skyfetch_core/doors.py`: door found in the map as a < 1.4 m gap; approach 1.2 m before on the centreline, align ≤ 0.04 m (max 5 s), cross at 0.25 m/s, exit 1.2 m past. Flag `door_align_crossing` (default OFF; the run forced it on).
   - All 4 doors × 2 directions: max off-centre 0.012-0.020 m, min prop-wall gap 0.113 m, 0 contacts. RTF 0.997, WSL peak 2253 MB.
   - NOT tested: door detection on a real SLAM map. Exploration NOT run. 101 host tests.
+- 2026-12-20 user: held-out mission runs use `door_align_crossing` ON (design.md §12.8); its default stays OFF (user's later decision).
+- 2026-12-20 S3 explore run 1 STOPPED (GAZEBO, n=1, flag ON for the run; `docs/results/2026-12-20_s3_explore_run1.md`):
+  - Too tight: C-D D->C 0.21 m off-centre, prop gap 0.021 m (one door detected twice -> unaligned back-crossing, INC-07, fixed + tested, NOT re-flown). Aligned crossings 0.024-0.057 m. 0 contacts (probe 972). No never-event.
+  - Map: free known 79.2 %, walls 50.3 %; rooms A 91 / B 96 / C 45 / D 84 %. Doors found on the lidar map: lateral error 0.02-0.07 m.
+  - Landed in room D (4.67 m from pad), PX4 never detected the floor landing: both root causes open. RTF 0.999, WSL peak 2464 MB.
+  - slam_toolbox is a lifecycle node: s3_run.sh activates it (INC-06). Node saves both maps now. 108 host tests.
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

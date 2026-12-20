@@ -262,7 +262,7 @@ Each stage gets its own plan, approved by the user, before it is built.
 | R8 | Grasp reliability (gurdy3: 10/15 full fetch) caps mission success | report per-phase success. Choose targets with the best grasp record (can, extinguisher) for the baseline |
 | R9 | 8 GB RAM, plus other projects' jobs | GPU lock. RAM check before start (refuse below 3 GiB free, gurdy4 idea) |
 | R10 | Detector weights are not in git (AGPL, gitignored) | local copy + sha256 in provenance.md. A test checks that the file is git-ignored |
-| R11 | x500 half-span ~0.38 m (0.25 m arm + 0.127 m prop) vs 1.0 m doors: ~0.12 m margin per side. The world is frozen by the committed mission_v1 suite | planner clearance 0.45 m. **S3 step 1 (user 2026-12-18):** measure doorway position hold (margin, max deviation, contact). If too tight, STOP and ask before any world change **S3 (2026-12-20, n=1):** B-C 0.073 m > 0.07 → too tight by the rule; S3 stopped (`docs/results/2026-12-20_s3_doorway.md`). **User: rule unchanged, change the flight (b).** Run 2 (n=1, flag door_align_crossing): all doors both ways ≤ 0.020 m, 0 contacts (`docs/results/2026-12-20_s3_doorway_run2.md`) |
+| R11 | x500 half-span ~0.38 m (0.25 m arm + 0.127 m prop) vs 1.0 m doors: ~0.12 m margin per side. The world is frozen by the committed mission_v1 suite | Planner clearance 0.45 m. Doorway check (§12.7): run 1 (planner path, 0.8 m approach) B-C 0.073 m > 0.07 → too tight (`docs/results/2026-12-20_s3_doorway.md`). User: rule unchanged, change the flight. Run 2 with `door_align_crossing`: all doors both ways ≤ 0.020 m, 0 contacts (`docs/results/2026-12-20_s3_doorway_run2.md`). Held-out runs use the flag ON (§12.8) |
 | R12 | Safety brief v1 counts a teleported person within 1.5 m as a never-event with no grace, so such cases cannot pass even when the drone reacts correctly (MOCK s12) | user 2026-12-18: v1 unchanged, failures reported with their root cause. v2 proposal in `docs/proposals/safety_brief_v2_grace.md` |
 | R13 | Arm fold goal at hexapod spawn ends ABORTED (`goal_time_tolerance` exceeded ~1.0 s) in S2; SUCCEEDED in gurdy3's logs. Root cause open | **Open item before S5** (user 2026-12-18): investigate later, not now. Grasping depends on it |
 
@@ -285,3 +285,7 @@ Each stage gets its own plan, approved by the user, before it is built.
    - S3 is drone-only and runs at PX4's **4 ms** physics step.
    - Doorway check "too tight" = max lateral deviation > **0.07 m** from the door centreline, or **any contact**. If so: STOP and report before any world change.
    - **Open item before S5:** with teleport walking, check whether the held-out runs can use the 4 ms step. Arm grasp physics must be tested at 4 ms first.
+8. **Door crossing in the held-out mission runs** (user, 2026-12-20):
+   - The held-out mission runs use **`door_align_crossing` ON** (approach 1.2 m before the door on its centreline, align, cross at 0.25 m/s; `config/mission.yaml` door_*).
+   - Evidence (GAZEBO, n = 1 each): run 1 without it, max off-centre **0.073 m** (B-C, over the 0.07 m limit); run 2 with it, **0.020 m** worst of 8 crossings, 0 contacts.
+   - The flag's **default stays OFF** in `config/flags.yaml`. Making it default-on is the user's later decision.
