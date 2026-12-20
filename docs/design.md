@@ -281,3 +281,7 @@ Each stage gets its own plan, approved by the user, before it is built.
    - **Result (S2c, 2026-12-18, n = 1 run, `docs/results/2026-12-18_s2c_walking_rtf.md`):** walking RTF mean **0.418** (min 0.227, max 0.553, 35 samples) with 1 ms physics, drone hovering with its camera on. The hexapod walked 2.81 m in 30 s (0.094 m/s), no fall.
    - **Decision by the rule: 0.418 < 0.5 → the held-out mission runs use TELEPORT walking.** Real walking stays in the dev / S5 walking checks only.
    - Physics step: every world with the walking hexapod steps at **0.001 s** (INC-2026-12-18-11: at PX4's 0.004 s the policy does not walk). Standing RTF at 1 ms was also 0.42, so the step itself, not walking, sets the cost.
+7. **S3 decisions** (user, 2026-12-20):
+   - S3 is drone-only and runs at PX4's **4 ms** physics step.
+   - Doorway check "too tight" = max lateral deviation > **0.07 m** from the door centreline, or **any contact**. If so: STOP and report before any world change.
+   - **Open item before S5:** with teleport walking, check whether the held-out runs can use the 4 ms step. Arm grasp physics must be tested at 4 ms first.

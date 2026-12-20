@@ -118,7 +118,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - **Walking RTF 0.418 < 0.5 → held-out mission runs use TELEPORT walking** (design.md §12.6, rule fixed before the run).
   - The hexapod needs **1 ms physics** (`sim/worlds/default_1ms.sdf`); at PX4's 4 ms it does not walk (INC-11). Standing RTF at 1 ms is also 0.42.
   - Hexapod with sensors:=true in PX4's world: strip its own Sensors/Imu plugins (`world_systems:=true`, INC-09).
-  - Next: S3 plan (doorway position-hold check first).
+  - User 2026-12-20: S3 plan approved. S3 = drone-only at 4 ms; doorway too tight = > 0.07 m off the centreline or any contact (STOP before any world change). Before S5: can held-out (teleport walking) use 4 ms? Test arm grasp at 4 ms first (design.md §12.7).
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
