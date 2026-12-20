@@ -144,5 +144,8 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 - 2026-12-20 user: touchdown watch item (0.3 m/s limit unchanged): measure the profile; if > 0.25 m/s, find the cause in the ulog before any held-out run.
 - 2026-12-20 S3 explore run 3 STOPPED by the rule (GAZEBO, n=1, flag ON; `docs/results/2026-12-20_s3_explore_run3.md`): mission complete (all rooms ~95 %, NOT_FOUND, landed + disarmed 0.033 m from the pad). 11 crossings, all scan-measured + aligned; live-scan door centre lateral error 0.001-0.027 m (map 0.02-0.08). B-C C->B 0.0928 m too tight: 135 deg yaw step at the start of the crossing (INC-11, fixed + tested, NOT re-flown); others 0.020-0.052 m. 0 contacts. Touchdown 0.250 m/s = MPC_LAND_SPEED (not > 0.25). Prop-wall gap 0.055 m along a room wall (not a door): open. 131 host tests.
 
+- 2026-12-20 user: the 0.055 m open-space prop-wall gap is a near-miss -> open-space planning keeps 0.53 m from the wall SURFACE (flag `surface_clearance_planning`, default OFF; doors keep the old clearance, test) (design.md §12.10).
+- 2026-12-20 S3 explore run 4 STOPPED (GAZEBO, n=1, door_align_crossing + surface_clearance_planning ON; `docs/results/2026-12-20_s3_explore_run4.md`): 3 crossings 0.014-0.028 m (B-C C->B 0.028, INC-11 fix works), 0 contacts; open-space min prop-wall gap 0.183 m (run 3: 0.055). **SLAM map corrupted** (phantom walls in room B, 744 false cells) -> no_path_home -> landed in room B 4.31 m from the pad; room C 61 %. SLAM cause NOT found (not saved; hypothesis: wrong scan match / loop closure). Touchdown 0.249 m/s. 141 host tests.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
