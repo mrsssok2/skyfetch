@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""S3 step 1 + 2 (INSIDE the container): EV axis check, then the doorway position-hold check (user 2026-12-20).
+"""S3 doorway check, run 2 (INSIDE the container; user 2026-12-20: option b, change the flight, not the world).
 
-Route on fixed waypoints at 1.0 m (centrelines through the door centres; this check is about holding, not planning):
-  take off at the pad (1, 1) -> +1 m x (2, 1) hold 5 s -> +1 m y (2, 2) hold 5 s      [axis check: PX4 vs ground truth]
-  -> door A-B (4, 2) -> B-C (6, 4) -> C-D (4, 6) -> D-A (2, 4): approach 0.8 m before the door on its centreline,
-     hold 30 s at the door centre, leave 0.8 m past it -> back to the pad -> PX4 land -> auto-disarm.
-Per door, from ground truth while inside the door zone (±0.6 m across the wall): max lateral deviation from the
-centreline (during the hold and over the whole passage), min clearance prop tip -> wall (2D, 0.38 m radius).
-"Too tight" (fixed before the run): max lateral deviation > 0.07 m or any contact. Contacts are counted by the run
-script from /skyfetch_lab/wall_contacts.
+EV axis check, then every door crossed in BOTH directions with the mission's own door crossing
+(skyfetch_core.doors, flag door_align_crossing - forced ON here because this run measures it):
+  take off at the pad -> (2, 1) hold 5 s -> (2, 2) hold 5 s                     [axis check: PX4 vs ground truth]
+  -> rooms A -> B -> C -> D -> A -> D -> C -> B -> A (doorway_route): per leg, approach 1.2 m before the door on its
+     centreline, wait until aligned, cross at door_cross_speed_mps, hold --hold s at the door centre, exit 1.2 m past
+  -> back to the pad -> PX4 land -> auto-disarm.
+Per crossing (door + direction), from ground truth inside the door zone (±0.6 m across the wall, door span ±0.2 m):
+max lateral deviation from the centreline (whole passage, and during the hold), min clearance prop tip -> wall (2D,
+0.38 m radius), wall contacts (bridged /skyfetch_lab/wall_contacts, attributed to the leg). "Too tight" (fixed before
+the runs, unchanged): max lateral deviation > 0.07 m or any contact.
 
-usage: python3 scripts/s3_doorway.py OUT.json [--hold 30] [--timeout 900]
+usage: python3 scripts/s3_doorway.py OUT.json [--hold 15] [--timeout 1100]
 """
 import argparse
 import json
@@ -22,38 +24,31 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from ros_gz_interfaces.msg import Contacts
 
+from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.config import load_yaml, safety as load_safety
+from skyfetch_core.doorway_route import doorway_route
 from skyfetch_core.flight import Flight
 from skyfetch_core.px4_mock import CMD_NAV_LAND
 from skyfetch_core.safety import SafetyFilter
 from skyfetch_uav.px4_ros import Px4Ros
 
-ALT, TOO_TIGHT_M = 1.0, 0.07
+ALT, TOO_TIGHT_M, MAP_RES = 1.0, 0.07, 0.05
 
 
-def door_legs():
-    legs = []
-    for name in ("A-B", "B-C", "C-D", "D-A"):
-        axis, c, lo, hi = W.DOORS[name]
-        m = (lo + hi) / 2
-        legs.append((name, axis, c, m))
-    return legs
-
-
-# fixed route: (label, waypoint list, hold_s, door name or None)
-def route(hold):
+def route(u, hold):
+    """[(label, waypoints, hold_s, door dict or None)]; a door leg is split at the door centre (hold there)."""
+    g = G.truth_grid(MAP_RES)
+    blocked = G.blocked_mask(g, u["wall_clearance_m"], True)
     r = [("axis_x", [(2.0, 1.0)], 5.0, None), ("axis_y", [(2.0, 2.0)], 5.0, None)]
-    prev_exit = None
-    corners = {"A-B": [(3.2, 2.0)], "B-C": [(6.0, 2.0), (6.0, 3.2)], "C-D": [(6.0, 6.0), (4.8, 6.0)],
-               "D-A": [(2.0, 6.0), (2.0, 4.8)]}
-    exits = {"A-B": (4.8, 2.0), "B-C": (6.0, 4.8), "C-D": (3.2, 6.0), "D-A": (2.0, 3.2)}
-    for name, axis, c, m in door_legs():
-        centre = (c, m) if axis == "x" else (m, c)
-        r.append((f"door_{name}", corners[name] + [centre], hold, name))
-        r.append((f"exit_{name}", [exits[name]], 0.0, None))
-    r.append(("home", [(1.0, 2.0), W.PAD], 3.0, None))
+    for leg in doorway_route(g, blocked, u):
+        d = leg["doors"][0]
+        i = d["index"]
+        r.append((f"in:{leg['label']}", leg["pts"][1:i + 1], hold, d))
+        r.append((f"out:{leg['label']}", leg["pts"][i + 1:], 0.0, d))
+    r.append(("home", [W.PAD], 3.0, None))
     return r
 
 
@@ -65,9 +60,11 @@ class Doorway(Node):
         self.dt = 1.0 / self.cfg["uav"]["setpoint_rate_hz"]
         self.px4 = Px4Ros(self, "uav")
         self.create_subscription(Odometry, "/uav/gt_odom", self.on_gt, 20)
+        self.create_subscription(Contacts, "/skyfetch_lab/wall_contacts", self.on_contacts, 50)
+        self.contacts = []
         self.gt = None
         self.flight = None
-        self.legs = route(a.hold)
+        self.legs = route(self.cfg["uav"], a.hold)
         self.leg, self.phase, self.t_phase = -1, "connect", 0.0
         self.res = {"axis": {}, "doors": {}, "phases": [], "reasons": []}
         self.track = []
@@ -78,6 +75,13 @@ class Doorway(Node):
     def on_gt(self, m):
         p = m.pose.pose.position
         self.gt = (p.x, p.y, p.z)
+
+    def on_contacts(self, m):
+        names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
+        if names:
+            label = self.legs[self.leg][0] if 0 <= self.leg < len(self.legs) else self.phase
+            self.contacts.append((round(self.now(), 3), label, self.phase,
+                                  [round(v, 3) for v in self.gt] if self.gt else None, names))
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -101,7 +105,7 @@ class Doorway(Node):
             return
         label, pts, hold, door = self.legs[self.leg]
         st = self.flight.state()
-        self.flight.follow([st.xy] + list(pts), ALT)
+        self.flight.follow([st.xy] + [tuple(p) for p in pts], ALT)
         self.set_phase(f"go:{label}", t)
 
     def tick(self):
@@ -134,8 +138,9 @@ class Doorway(Node):
                 f.land(t)
                 self.set_phase("land", t)
             elif f.done():
-                f.hold()
-                self.set_phase("hold:" + self.legs[self.leg][0], t)
+                if self.legs[self.leg][3] is None:
+                    f.hold()                         # axis / home holds: here
+                self.set_phase("hold:" + self.legs[self.leg][0], t)    # door: the carrot stays on the door centre
         elif self.phase.startswith("hold:"):
             if t - self.t_phase >= self.legs[self.leg][2]:
                 self.next_leg(t)
@@ -150,7 +155,7 @@ class Doorway(Node):
         f.tick(t, self.dt)
 
 
-def analyse(r, track):
+def analyse(r, track, legs, contacts):
     # axis check: mean over each 5 s hold, PX4 local (ENU) vs ground truth
     for lab in ("axis_x", "axis_y"):
         rows = [x for x in track if x[2] == f"hold:{lab}"]
@@ -167,32 +172,47 @@ def analyse(r, track):
                               and ax["px4"][0] - r["start_px4_enu"][0] > 0.8 and ay["px4"][1] - ax["px4"][1] > 0.8)
         if not r["axis_signs_ok"] or max(ax["err_m"], ay["err_m"]) > 0.05:
             r["reasons"].append("axis check: PX4 vs ground truth > 0.05 m or wrong sign")
-    for name, axis, c, m in door_legs():
+    for leg, (label, pts, hold, door) in enumerate(legs):
+        if door is None or not label.startswith("in:"):
+            continue
+        name, direction = door["name"], door["direction"]
+        axis, c, lo, hi = W.DOORS[name]
+        m = (lo + hi) / 2
         zx0, zx1, zy0, zy1 = W.door_zone(name)            # ±0.6 m across the wall AND the door span ±0.2 m
+        mine = (f"in:{direction}", f"out:{direction}")
 
         def inside(x):
-            return zx0 <= x[3] <= zx1 and zy0 <= x[4] <= zy1 and x[5] > 0.3
+            return x[1] in mine and zx0 <= x[3] <= zx1 and zy0 <= x[4] <= zy1 and x[5] > 0.3
         lat = (lambda x: abs(x[4] - m)) if axis == "x" else (lambda x: abs(x[3] - m))
         zone = [x for x in track if inside(x)]
-        hold = [x for x in track if x[2] == f"hold:door_{name}"]
+        hold_rows = [x for x in track if x[2] == f"hold:in:{direction}"]
+        ncon = [k for k in contacts if k[1] in mine]
+        key = f"{name} {direction}"
         if not zone:
-            r["doors"][name] = {"reached": False}
-            r["reasons"].append(f"door {name} not reached")
+            r["doors"][key] = {"reached": False}
+            r["reasons"].append(f"door {key} not reached")
             continue
-        d = {"reached": True, "zone_samples": len(zone), "hold_samples": len(hold),
-             "max_lateral_m": round(max(map(lat, zone)), 3),
-             "max_lateral_hold_m": round(max(map(lat, hold)), 3) if hold else None,
+        worst = max(zone, key=lat)
+        d = {"reached": True, "zone_samples": len(zone), "hold_samples": len(hold_rows),
+             "max_lateral_m": round(lat(worst), 3), "max_lateral_where": [worst[3], worst[4], worst[2]],
+             "max_lateral_hold_m": round(max(map(lat, hold_rows)), 3) if hold_rows else None,
              "min_prop_clearance_m": round(min(W.dist_to_walls(x[3], x[4]) for x in zone) - W.UAV_RADIUS_M, 3),
-             "hold_z_range": [min(x[5] for x in hold), max(x[5] for x in hold)] if hold else None}
-        d["too_tight"] = d["max_lateral_m"] > TOO_TIGHT_M
-        r["doors"][name] = d
+             "hold_z_range": [min(x[5] for x in hold_rows), max(x[5] for x in hold_rows)] if hold_rows else None,
+             "contact_msgs": len(ncon), "contact_pairs": sorted({p for k in ncon for p in k[4]}),
+             "door_centre_used": door["centre"]}
+        d["too_tight"] = d["max_lateral_m"] > TOO_TIGHT_M or d["contact_msgs"] > 0
+        r["doors"][key] = d
+    other = [k for k in contacts if not any(k[1].endswith(":" + dd["direction"]) for *_, dd in legs if dd)]
+    r["contacts_outside_doors"] = len(other)
+    if other:
+        r["reasons"].append(f"{len(other)} wall contact messages outside the door legs")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--hold", type=float, default=30.0)
-    ap.add_argument("--timeout", type=float, default=900.0)
+    ap.add_argument("--hold", type=float, default=15.0)
+    ap.add_argument("--timeout", type=float, default=1100.0)
     a = ap.parse_args()
     rclpy.init()
     n = Doorway(a)
@@ -201,7 +221,9 @@ def main():
             rclpy.spin_once(n, timeout_sec=0.05)
     finally:
         r = n.res
-        analyse(r, n.track)
+        analyse(r, n.track, n.legs, n.contacts)
+        r["align_events"] = [e for e in (n.flight.events if n.flight else []) if e[1] == "align_timeout"]
+        r["contacts"] = n.contacts[:200]
         if n.gt is not None:
             r["final_gt"] = [round(v, 3) for v in n.gt]
             r["landing_err_m"] = round(math.hypot(n.gt[0] - W.PAD[0], n.gt[1] - W.PAD[1]), 3)
@@ -212,6 +234,7 @@ def main():
             json.dump(r, fh, indent=1)
         print(json.dumps({"doors": r["doors"], "axis": r["axis"], "axis_signs_ok": r.get("axis_signs_ok"),
                           "landed_disarmed": r["landed_disarmed"], "landing_err_m": r.get("landing_err_m"),
+                          "align_events": r["align_events"], "contacts_outside_doors": r.get("contacts_outside_doors"),
                           "reasons": r["reasons"], "wall_s": r["wall_s"]}))
         n.destroy_node()
         rclpy.shutdown()

@@ -126,6 +126,12 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - **Doorway: B-C max lateral 0.073 m > 0.07 → TOO TIGHT by the rule**; max happens ~0.6 m before the wall after the turn; inside the wall thickness ≤ 0.059 m; holds ≤ 0.056 m.
   - **Wall contact detection does NOT work** (positive-control probe gave 0 messages): cause open.
   - Waiting for the user's decision (results note: options a / b / c). Exploration NOT run.
+- 2026-12-20 user decisions: 0.07 m rule unchanged everywhere (never loosen a limit after a result); option (b) change the flight, not the world; fix contact sensors first and prove them with an overlapping box.
+- 2026-12-20 S3 doorway run 2 PASS (GAZEBO, n=1; `docs/results/2026-12-20_s3_doorway_run2.md`):
+  - Contact sensors fixed (`<contact><topic>`, INC-2026-12-20-05); proven by `scripts/s3_contact_probe.sh` (floor 0 / wall 1497 lines) and again after the flight (957).
+  - `skyfetch_core/doors.py`: door found in the map as a < 1.4 m gap; approach 1.2 m before on the centreline, align ≤ 0.04 m (max 5 s), cross at 0.25 m/s, exit 1.2 m past. Flag `door_align_crossing` (default OFF; the run forced it on).
+  - All 4 doors × 2 directions: max off-centre 0.012-0.020 m, min prop-wall gap 0.113 m, 0 contacts. RTF 0.997, WSL peak 2253 MB.
+  - NOT tested: door detection on a real SLAM map. Exploration NOT run. 101 host tests.
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

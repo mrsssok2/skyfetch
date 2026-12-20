@@ -54,3 +54,16 @@ def test_world_matches_spec():
         assert len(over) == 1
     pad = boxes["pad"][0]
     assert abs((pad[0] + pad[1]) / 2 - W.PAD[0]) < 1e-6 and abs(pad[1] - pad[0] - W.PAD_SIZE_M) < 1e-6
+
+
+def test_contact_sensors_publish_on_the_wall_contact_topic():
+    """gz-sim's Contact system takes the topic from <contact><topic> and ignores a sensor-level <topic> (it then publishes
+    on the scoped default topic): INC-2026-12-20-05, same cause as gurdy4 INC-2026-11-29-10."""
+    for name in ("skyfetch_lab.sdf", "skyfetch_lab_1ms.sdf"):
+        world = ET.parse(Path(REPO_ROOT) / "sim/worlds" / name).getroot().find("world")
+        sensors = world.findall("model/link/sensor[@type='contact']")
+        assert len(sensors) == 14
+        for s in sensors:
+            assert s.find("topic") is None, "sensor-level <topic> is ignored by the Contact system"
+            assert s.find("contact/topic").text == gen.CONTACT_TOPIC
+            assert s.find("contact/collision").text == s.get("name").replace("_contact", "_col")

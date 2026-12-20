@@ -11,6 +11,8 @@ import math
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.camera import Camera
+from skyfetch_core.doors import align_path
+from skyfetch_core.flags import flag
 from skyfetch_core.explorer import Explorer, footprint_cells
 from skyfetch_core.flight import Flight
 from skyfetch_core.locator import TargetTracker
@@ -22,8 +24,10 @@ FETCHED, NOT_FOUND, REFUSED, ABORTED = "FETCHED", "NOT_FOUND", "REFUSED", "ABORT
 
 
 class Mission:
-    def __init__(self, flight: Flight, safety: SafetyFilter, cfg: dict, grid: G.Grid, ugv_client=None):
+    def __init__(self, flight: Flight, safety: SafetyFilter, cfg: dict, grid: G.Grid, ugv_client=None,
+                 overrides: dict | None = None):
         self.f, self.s, self.cfg, self.map = flight, safety, cfg, grid
+        self.door_align = flag("door_align_crossing", overrides)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
         self.margin = u["keepout_margin_m"]
@@ -79,9 +83,14 @@ class Mission:
 
     def _fly_to(self, xy, z=None, yaw=None) -> bool:
         st = self.f.state()
-        pts = plan(self.map, st.xy, xy, self.clear, blocked=self.blocked())
+        blocked = self.blocked()
+        pts = plan(self.map, st.xy, xy, self.clear, blocked=blocked)
         if pts is None:
             return False
+        if self.door_align:
+            pts, doors = align_path(self.map, blocked, pts, self.cfg["uav"])
+            for d in doors:
+                self._ev("door_crossing", f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
         self.f.follow(pts, self.alt if z is None else z, yaw)
         return True
 

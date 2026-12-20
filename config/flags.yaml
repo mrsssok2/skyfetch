@@ -4,3 +4,4 @@
 # tests/test_flags.py DEFAULT_ON. Code reads flags only through skyfetch_core.flags.flag("name") (unknown name = error).
 # Safety rules are never flags (a default-off safety rule would be a relaxed rule).
 ugv_local_search: false  # hexapod searches 1 m around a reported pose its wrist camera can't confirm; off = NOT_FOUND
+door_align_crossing: false  # drone paths through a door: approach 1.2 m before it on its centreline, align, cross slowly (config/mission.yaml door_*); off = the planner path is flown unchanged

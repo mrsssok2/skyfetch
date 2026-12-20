@@ -4,7 +4,8 @@
 Template: sim/worlds/default_1ms.sdf (PX4 v1.17.0 default world: ground, sun, spherical coordinates). The world name
 becomes `skyfetch_lab`; the physics step is set here (S3 = 4 ms, user 2026-12-20; 1 ms when the hexapod walks).
 Walls are 2.5 m high with a lintel above each 2.0 m door; every wall link has a contact sensor publishing on
-/skyfetch_lab/wall_contacts (doorway check: any contact). The pad is a thin box; the hexapod home zone is visual only.
+/skyfetch_lab/wall_contacts (doorway check: any contact). The topic must sit in <contact><topic>: the gz Contact
+system ignores a sensor-level <topic> (INC-2026-12-20-05). The pad is a thin box; the hexapod home zone is visual only.
 
 usage: python3 sim/gen_world.py [--step 0.004] [--out sim/worlds/skyfetch_lab.sdf]
 """
@@ -40,7 +41,7 @@ def box_link(name: str, rect, z0: float, z1: float, contact: bool, colour: str) 
     geo = f"<geometry><box><size>{sx:.4f} {sy:.4f} {sz:.4f}</size></box></geometry>"
     sensor = (f"""
         <sensor name="{name}_contact" type="contact"><always_on>1</always_on><update_rate>100</update_rate>
-          <topic>{CONTACT_TOPIC}</topic><contact><collision>{name}_col</collision></contact></sensor>"""
+          <contact><collision>{name}_col</collision><topic>{CONTACT_TOPIC}</topic></contact></sensor>"""
               if contact else "")
     return f"""
       <link name="{name}">

@@ -18,6 +18,8 @@ class Flight:
         self.cruise = u["cruise_speed_mps"]
         self.tol = u["arrive_tol_m"]
         self.warmup = u["offboard_warmup_setpoints"]
+        self.align_max_s = u.get("door_align_max_s", 5.0)
+        self._align_t0 = None
         self.vup, self.vdn = safety.vup, safety.vdn
         self.mode = "idle"
         self.streaming = True            # False = our node stopped sending (offboard_stream_stop injection)
@@ -63,7 +65,12 @@ class Flight:
         self.path, self.path_z, self.mode, self.sent = [], alt, "arming", 0
 
     def follow(self, pts, z: float, yaw: float | None = None) -> None:
+        """Fly the waypoints (pts[0] = here). A waypoint is (x, y) or (x, y, speed_mps, align_tol_m, tag):
+        speed_mps (None = cruise) is the carrot speed on the segment that ENDS at it; align_tol_m (None = no wait):
+        once the carrot is there, wait until the drone is within align_tol_m of it (at most door_align_max_s,
+        then event align_timeout) before going on (doors.align_path)."""
         st = self.state()
+        self._align_t0 = None
         self.carrot = [st.x, st.y, self.carrot[2] if self.mode in ("follow", "hold", "takeoff", "velocity") else st.z]
         self.path, self.path_z, self.mode, self.blocked = [tuple(p) for p in pts[1:]] or [tuple(pts[0])], z, "follow", False
         self.fixed_yaw = yaw
@@ -130,6 +137,21 @@ class Flight:
         self.carrot = list(d.setpoint)
         return True
 
+    def _aligned(self, t: float, tgt, st: UavState) -> bool:
+        tol = tgt[3] if len(tgt) > 3 else None
+        if not tol:
+            return True
+        if self._align_t0 is None:
+            self._align_t0 = t
+        if math.hypot(st.x - tgt[0], st.y - tgt[1]) <= tol:
+            self._align_t0 = None
+            return True
+        if t - self._align_t0 >= self.align_max_s:
+            self.events.append((t, "align_timeout", f"{math.hypot(st.x - tgt[0], st.y - tgt[1]):.3f}"))
+            self._align_t0 = None
+            return True
+        return False
+
     def tick(self, t: float, dt: float) -> None:
         st = self.state()
         if self.mode == "arming":
@@ -148,7 +170,7 @@ class Flight:
             tgt = self.path[0]
             dx, dy = tgt[0] - self.carrot[0], tgt[1] - self.carrot[1]
             d = math.hypot(dx, dy)
-            step = self.cruise * dt
+            step = (tgt[2] if len(tgt) > 2 and tgt[2] else self.cruise) * dt
             lag = math.hypot(st.x - self.carrot[0], st.y - self.carrot[1])
             if lag > 0.6:
                 step = 0.0                                   # wait for the drone to catch up with the carrot
@@ -156,8 +178,8 @@ class Flight:
             nz = self.carrot[2] + max(-self.vdn * dt, min(self.vup * dt, dz))
             if d <= step:
                 new = (tgt[0], tgt[1], nz)
-                if self._try_carrot(t, new, st):
-                    self.path.pop(0) if len(self.path) > 1 else None
+                if self._try_carrot(t, new, st) and len(self.path) > 1 and self._aligned(t, tgt, st):
+                    self.path.pop(0)
             else:
                 new = (self.carrot[0] + dx / d * step, self.carrot[1] + dy / d * step, nz)
                 self._try_carrot(t, new, st)

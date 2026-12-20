@@ -12,6 +12,12 @@ uav:
   confirm_hover_s: 1.0
   explore_max_s: 1500
   offboard_warmup_setpoints: 10
+  # door crossing (flag door_align_crossing; user 2026-12-20 option b: change the flight, not the world)
+  door_narrow_m: 1.4           # a free gap narrower than this along the path is a door
+  door_approach_m: 1.2         # approach / exit point this far before / past the door, on its centreline
+  door_align_tol_m: 0.04       # at the approach point, wait until the drone is this close to it ...
+  door_align_max_s: 5.0        # ... but at most this long (then cross anyway, event align_timeout)
+  door_cross_speed_mps: 0.25   # carrot speed from the approach point through the door to the exit point
 camera:
   width: 320
   height: 240

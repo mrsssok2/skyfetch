@@ -56,6 +56,7 @@ dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype
     pose: {position: {x: 1, y: 1, z: 0.27}}'" > "$out/spawn_uav.txt" 2>&1 || { echo "uav spawn failed"; exit 4; }
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \
+     /skyfetch_lab/wall_contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
 dxd "gz topic -e -t /skyfetch_lab/wall_contacts > $cin/contacts.txt 2>&1"
@@ -83,19 +84,19 @@ dx "cd /opt/px4/build/px4_sitl_default && for k in EKF2_EV_CTRL EKF2_HGT_REF EKF
 
 set +e
 if [ "$MODE" = doorway ]; then
-  dx "$WS && cd /home/ubuntu/skyfetch && timeout 1200 python3 scripts/s3_doorway.py $cin/doorway.json" > "$out/run.log" 2>&1
+  dx "$WS && cd /home/ubuntu/skyfetch && timeout 1200 python3 scripts/s3_doorway.py $cin/doorway.json --timeout 1100" > "$out/run.log" 2>&1
   rc=$?
   tail -1 "$out/run.log"
   # positive control for the contact sensors: a 0.2 m box spawned overlapping the west wall (x -0.1..0) at y 2.0 must
   # produce contact messages; otherwise "0 contacts" in the flight proves nothing
-  n0=$(grep -c "collision" "$out/contacts.txt" 2>/dev/null || true)
+  n0=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
   dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
       --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/contact_probe/model.sdf\" name: \"contact_probe\" \
       pose: {position: {x: 0.05, y: 2.0, z: 0.5}}'" \
     > "$out/contact_probe_spawn.txt" 2>&1 || true
   sleep 4
-  n1=$(grep -c "collision" "$out/contacts.txt" 2>/dev/null || true)
-  echo "contact_probe: lines before=${n0:-0} after=${n1:-0}" | tee "$out/contact_probe.txt"
+  n1=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
+  echo "contact_probe: wall-collision lines before=${n0:-0} after=${n1:-0} (positive control: after > before)" | tee "$out/contact_probe.txt"
 else
   dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan > $cin/bridge_scan.log 2>&1"
   dxd "ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
@@ -108,7 +109,7 @@ else
 fi
 set -e
 dx "gz model -m $UAV -p" > "$out/gz_pose_end.txt" 2>&1 || true
-ncontact=$(grep -c "collision" "$out/contacts.txt" 2>/dev/null || true)
+ncontact=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
 [ -f "$out/contact_probe.txt" ] && ncontact="${n0:-0} during the flight; probe: $(cat "$out/contact_probe.txt")"
 {
   echo "mode=$MODE rc=$rc wall_s=$(( $(date +%s) - t0 ))"
