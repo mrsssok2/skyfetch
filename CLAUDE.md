@@ -150,5 +150,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 - 2026-12-20 user: record SLAM map->odom, maps every 10 s, SLAM debug; diagnostic run 5; if a wrong scan match is confirmed -> SLAM mapping-only behind a flag + one more dev run, limit written honestly (design.md §12.11, R14).
 - 2026-12-20 S3 explore run 5 (GAZEBO, n=1, diagnostic): mission complete, pad 0.034 m, 4 crossings 0.009-0.029 m, 0 contacts. **SLAM cause CONFIRMED (INC-12):** loop closure matched room B to identical room A (map->odom jump -4.0 m at ~177 s) + scan matching drift up to 0.49 m / 7.4 deg with exact odometry. Fix: flag `slam_mapping_only` (default OFF; no scan matching / loop closure; s3_run.sh refuses to fly unless slam_toolbox confirms). Limit: pose from the simulator (real drone needs VIO). Touchdown 0.251 = MPC_LAND_SPEED + 0.001 tracking (ulog). Room C ~62 % in runs 4-5: open. 149 host tests.
 
+- 2026-12-20 S3 explore run 6 STOPPED (GAZEBO, n=1, door_align + surface_clearance + slam_mapping_only ON; `docs/results/2026-12-20_s3_explore_run6.md`): SLAM fix works (map->odom 0.000 m / 0 deg, false cells 260). New cause: doors A-B and B-C closed for planning: 0.1 m any-occupied downsampling + one extra jamb cell -> 0.8 m opening, cell centres exactly 0.45 m = wall_clearance_m -> no_path_home, landed in room B 4.82 m from the pad. Needs the user's decision (door margin). 149 host tests.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
