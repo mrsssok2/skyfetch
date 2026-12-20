@@ -206,7 +206,7 @@ class DoorGate:
         self.attempt = 2
         return "wait", None
 
-    def at(self, t: float, st, path):
+    def at(self, t: float, st, path, heading: float | None = None):
         tgt = path[0]
         tag, door = tgt[4], (tgt[5] if len(tgt) > 5 else None)
         if door is None:
@@ -216,15 +216,20 @@ class DoorGate:
             self.attempt = 1
         c, u = self.cur, self.u
         d = math.hypot(st.x - tgt[0], st.y - tgt[1])
+        n0 = door["normal"]
+        yaw_err = 0.0 if heading is None else abs((heading - math.atan2(n0[1], n0[0]) + math.pi) % (2 * math.pi) - math.pi)
+        facing = yaw_err <= math.radians(u.get("door_yaw_tol_deg", 180.0))
         if c["phase"] == "arrive":
-            if d <= u["arrive_tol_m"]:
+            if d <= u["arrive_tol_m"] and facing:      # there AND turned to the door (Flight turns it, INC-11)
                 c.update(phase="settle", ts=t)
             elif t - c["t0"] > u["door_align_max_s"]:
-                return self._retry(t, f"approach point not reached ({d:.3f} m)")
+                return self._retry(t, f"approach point not reached ({d:.3f} m, heading off {math.degrees(yaw_err):.0f} deg)")
             else:
                 return "wait", None
         if c["phase"] == "settle":
-            n0 = door["normal"]
+            if not facing:                               # still turning: restart the settle time
+                c["ts"] = t
+                return "wait", None
             gap = (door["centre"][0] - st.x) * n0[0] + (door["centre"][1] - st.y) * n0[1]
             if gap < 0.8 * u.get("door_approach_min_m", 1.0):          # safety net (explore run 2, INC-10)
                 self.cur = None

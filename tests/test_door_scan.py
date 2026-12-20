@@ -392,3 +392,33 @@ def test_gate_refuses_to_measure_inside_the_door():
             (4.0, 2.0, 0.25, None, "door"), (5.2, 2.0, 0.25, None, "exit")]
     r.run(path)
     assert r.f.door_failed is not None and "close" in r.f.door_failed["why"]
+
+
+# ---- explore run 3 (INC-2026-12-20-11): a 135 deg yaw step at the start of the slow crossing -------------------
+def test_heading_turns_to_the_door_before_measuring_and_never_steps_while_crossing():
+    """The alignment point was reached flying AWAY from the door (heading opposite to the crossing). At 'go' the yaw
+    setpoint stepped 135 deg; the turn swung the drone 0.14 m sideways in the door zone (0.0928 m off-centre).
+    Now: at the approach point the drone turns to the door normal first (<= door_yaw_tol_deg) before the settle /
+    measurement, and the yaw setpoint stays on the normal from there to the exit."""
+    r = _Run((4.0 - U["door_approach_m"] + 0.6, 2.0))            # start between the approach point and the door
+    yaws, events_at_go = [], None
+    path = _ab_path()
+    r.f.follow([(r.f.state().x, 2.0)] + path[1:], 1.0)
+    n_yaw = math.atan2(0.0, 1.0)
+    while not r.f.done() and r.f.door_failed is None:
+        if r.t >= r.next_scan:
+            st = r.f.state()
+            angs, rr = _scan(st.x, st.y, r.f.heading_enu())
+            r.scan = (r.t, st.x, st.y, angs, rr)
+            r.next_scan += 0.2
+        r.f.tick(r.t, DT); r.px.step(r.t, DT); r.t += DT
+        if any(e[1] == "door_measured" for e in r.events) and events_at_go is None:
+            events_at_go = r.t
+            err = abs((r.f.heading_enu() - n_yaw + math.pi) % (2 * math.pi) - math.pi)
+            assert err <= math.radians(U["door_yaw_tol_deg"]) + 1e-6, math.degrees(err)
+        st = r.f.state()
+        if 3.4 <= st.x <= 4.6:                                     # door zone: yaw setpoint fixed on the normal
+            yaws.append(r.f.yaw)
+        assert r.t < 200
+    assert r.f.door_failed is None and events_at_go is not None
+    assert yaws and max(abs((y - n_yaw + math.pi) % (2 * math.pi) - math.pi) for y in yaws) < 1e-6

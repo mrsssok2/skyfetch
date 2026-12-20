@@ -36,6 +36,7 @@ class Flight:
         self.people, self.ugv = [], None
         self.gate = None                 # door gate (door_scan.DoorGate) for "approach" / "realign" waypoints
         self.door_failed = None          # {"centre", "normal", "why"}: a door could not be aligned; we hover
+        self.door_yaw = None             # heading fixed on the door normal from the approach point to the exit
 
     # ---- state ----------------------------------------------------------------------------------------------
     def state(self) -> UavState:
@@ -76,6 +77,7 @@ class Flight:
         st = self.state()
         self._align_t0 = None
         self.door_failed = None
+        self.door_yaw = None
         self.carrot = [st.x, st.y, self.carrot[2] if self.mode in ("follow", "hold", "takeoff", "velocity") else st.z]
         self.path, self.path_z, self.mode, self.blocked = [tuple(p) for p in pts[1:]] or [tuple(pts[0])], z, "follow", False
         self.fixed_yaw = yaw
@@ -92,6 +94,7 @@ class Flight:
             z = max(st.z, 0.3)
         self.carrot, self.path, self.mode = [st.x, st.y, z], [], "hold"
         self.path_z = z
+        self.door_yaw = None
 
     def set_yaw(self, yaw: float) -> None:
         self.fixed_yaw = yaw
@@ -169,6 +172,10 @@ class Flight:
         self.hold()
 
     def _door_step(self, t: float, tgt, st: UavState) -> None:
+        door = tgt[5] if len(tgt) > 5 else None
+        if door is not None and door.get("normal") is not None:
+            # turn to the door normal HERE, before measuring; no yaw change from here to the exit (INC-11)
+            self.door_yaw = math.atan2(door["normal"][1], door["normal"][0])
         if self.gate is None:
             ok = self._aligned(t, tgt, st)
             if ok:
@@ -176,7 +183,7 @@ class Flight:
             elif ok is None:
                 self._fail_door(t, tgt, "align timeout (no gate)")
             return
-        act, val = self.gate.at(t, st, self.path)
+        act, val = self.gate.at(t, st, self.path, self.heading_enu())
         if act == "go":
             self.path.pop(0)
         elif act == "replace":
@@ -214,11 +221,15 @@ class Flight:
                     if len(tgt) > 4 and tgt[4] in ("approach", "realign"):
                         self._door_step(t, tgt, st)
                     elif self._aligned(t, tgt, st):
+                        if len(tgt) > 4 and tgt[4] == "exit":
+                            self.door_yaw = None
                         self.path.pop(0)
             else:
                 new = (self.carrot[0] + dx / d * step, self.carrot[1] + dy / d * step, nz)
                 self._try_carrot(t, new, st)
-            if d > 0.05 and getattr(self, "fixed_yaw", None) is None:
+            if self.door_yaw is not None:
+                self.yaw = self.door_yaw
+            elif d > 0.05 and getattr(self, "fixed_yaw", None) is None:
                 self.yaw = math.atan2(dy, dx)
             elif getattr(self, "fixed_yaw", None) is not None:
                 self.yaw = self.fixed_yaw

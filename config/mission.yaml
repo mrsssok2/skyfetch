@@ -21,6 +21,7 @@ uav:
   door_align_tol_m: 0.04       # on the MEASURED centreline, wait until the drone is this close to it ...
   door_align_max_s: 5.0        # ... at most this long; then hover + re-measure once; then the door failed (never crossed unaligned; user 2026-12-20)
   door_cross_speed_mps: 0.25   # carrot speed from the alignment point through the door to the exit point
+  door_yaw_tol_deg: 10.0       # at the approach point turn to the door normal first (within this) before settle/measure; yaw then fixed to the exit (explore run 3: a 135 deg turn at 'go' swung the drone 0.14 m)
   # door edges from the live lidar scan at the alignment point (user 2026-12-20 decision 2; skyfetch_core/door_scan.py)
   door_scan_settle_s: 1.0      # hover this long at the alignment point; measure on a scan taken after it
   door_scan_window_m: 1.2      # use wall returns within this lateral distance of the map's door centre

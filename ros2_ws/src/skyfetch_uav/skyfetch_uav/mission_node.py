@@ -256,6 +256,7 @@ class MissionNode(Node):
         near = [-v for _, z, v in self.land_trace if z - ground < 0.10]
         r["touchdown_mps"] = round(max(near), 3) if near else None
         r["touchdown_samples"] = len(near)
+        r["land_trace"] = self.land_trace                  # (t, gt z, gt vz) while returning / landing: the profile
         states = []
         for row in self.trace:
             if not states or states[-1][1] != row[1]:
