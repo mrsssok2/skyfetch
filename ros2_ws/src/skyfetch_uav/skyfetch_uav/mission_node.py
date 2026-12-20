@@ -5,7 +5,7 @@ Inputs:  /uav/map (OccupancyGrid, slam_toolbox) -> mission grid (0.1 m); PX4 odo
          /uav/gt_odom (Gazebo ground truth: ONLY for measuring + the NeverMonitor, never for control).
 Outputs: PX4 offboard setpoints / commands; TF uav/odom -> uav/base_link (from PX4 odometry, ENU) + static
          uav/base_link -> uav/lidar_link; JSON result at `out` when the mission is DONE and the drone is disarmed.
-Flags door_align_crossing and surface_clearance_planning come from the ROS parameters of the same names (default false = config/flags.yaml default);
+Flags door_align_crossing, surface_clearance_planning and door_passage_edges come from the ROS parameters of the same names (default false = config/flags.yaml default);
 doors are detected on a 0.05 m copy of the SLAM map (mission.door_map), legs planned on the 0.1 m mission grid.
 Safety: on the first never-event (NeverMonitor, ground truth) the mission e-stops = PX4 land (never a motor cut), and the
 run is reported as stopped. Contacts: /skyfetch_lab/wall_contacts (bridged), attributed to door crossings (s3_report).
@@ -52,7 +52,9 @@ class MissionNode(Node):
         self.declare_parameter("wall_timeout_s", 3000.0)
         self.declare_parameter("door_align_crossing", False)
         self.declare_parameter("surface_clearance_planning", False)
-        self.overrides = {k: bool(self.get_parameter(k).value) for k in ("door_align_crossing", "surface_clearance_planning")}
+        self.declare_parameter("door_passage_edges", False)
+        self.overrides = {k: bool(self.get_parameter(k).value)
+                          for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges")}
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
         self.scfg = load_safety()

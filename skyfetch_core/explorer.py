@@ -55,13 +55,14 @@ class Explorer:
         self.min_gain, self.travel_weight = min_gain_cells, travel_weight
         self.blacklist: list[tuple[float, float]] = []
 
-    def next_goal(self, g: G.Grid, blocked, seen: set, pos_xy):
-        """-> ('view', x, y, heading) | ('frontier', x, y, None) | None (search complete)."""
+    def next_goal(self, g: G.Grid, blocked, seen: set, pos_xy, portals: dict | None = None):
+        """-> ('view', x, y, heading) | ('frontier', x, y, None) | None (search complete).
+        portals: door passage edges (grid.dijkstra), so goals behind a door are reachable."""
         start = g.to_cell(*pos_xy)
         b = list(blocked)
         if g.inside(*start):
             b[start[1] * g.w + start[0]] = False
-        dist = G.dijkstra(g, b, start)
+        dist = G.dijkstra(g, b, start, portals)
         step = max(1, int(round(self.lattice / g.res)))
         best, bs = None, 0.0
         for k, d in dist.items():

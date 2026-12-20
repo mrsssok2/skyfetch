@@ -164,8 +164,9 @@ def blocked_mask_surface(g: Grid, surface_m: float, throat_clearance_m: float, n
 NEIGH = [(1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0), (1, 1, SQRT2), (1, -1, SQRT2), (-1, 1, SQRT2), (-1, -1, SQRT2)]
 
 
-def dijkstra(g: Grid, blocked: list[bool], start: tuple[int, int]) -> dict[int, float]:
-    """Path length (m) from start to every reachable cell (start may itself be blocked: we are already there)."""
+def dijkstra(g: Grid, blocked: list[bool], start: tuple[int, int], portals: dict | None = None) -> dict[int, float]:
+    """Path length (m) from start to every reachable cell (start may itself be blocked: we are already there).
+    portals: {cell: [(cell2, cost_m), ...]} extra edges (door passage edges, skyfetch_core/door_graph.py)."""
     sx, sy = start
     if not g.inside(sx, sy):
         return {}
@@ -188,10 +189,18 @@ def dijkstra(g: Grid, blocked: list[bool], start: tuple[int, int]) -> dict[int, 
             if nd < dist.get(k, math.inf):
                 dist[k] = nd
                 heapq.heappush(heap, (nd, nx, ny))
+        if portals:
+            for k, cost in portals.get(y * g.w + x, ()):
+                nd = d + cost
+                if nd < dist.get(k, math.inf):
+                    dist[k] = nd
+                    heapq.heappush(heap, (nd, k % g.w, k // g.w))
     return dist
 
 
-def astar(g: Grid, blocked: list[bool], start: tuple[int, int], goal: tuple[int, int]) -> list[tuple[int, int]] | None:
+def astar(g: Grid, blocked: list[bool], start: tuple[int, int], goal: tuple[int, int],
+          portals: dict | None = None) -> list[tuple[int, int]] | None:
+    """Cell path or None. portals as in dijkstra; their cost must be >= the octile distance (admissible h)."""
     if not g.inside(*goal) or blocked[goal[1] * g.w + goal[0]]:
         return None
     def h(x, y):
@@ -221,6 +230,13 @@ def astar(g: Grid, blocked: list[bool], start: tuple[int, int], goal: tuple[int,
             if nd < cost.get(k, math.inf):
                 cost[k], came[k] = nd, y * g.w + x
                 heapq.heappush(heap, (nd + h(nx, ny), nd, (nx, ny)))
+        if portals:
+            for k, pc in portals.get(y * g.w + x, ()):
+                nd = d + pc
+                if nd < cost.get(k, math.inf):
+                    cost[k], came[k] = nd, y * g.w + x
+                    px, py = k % g.w, k // g.w
+                    heapq.heappush(heap, (nd + h(px, py), nd, (px, py)))
     return None
 
 

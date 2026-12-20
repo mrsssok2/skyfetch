@@ -12,6 +12,7 @@ from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.camera import Camera
 from skyfetch_core.door_scan import DoorGate
+from skyfetch_core.door_graph import find_doors, open_space_mask, plan_through_doors, portal_links, portals
 from skyfetch_core.doors import align_path
 from skyfetch_core.flags import flag
 from skyfetch_core.explorer import Explorer, footprint_cells
@@ -30,6 +31,8 @@ class Mission:
         self.f, self.s, self.cfg, self.map = flight, safety, cfg, grid
         self.door_align = flag("door_align_crossing", overrides)
         self.surface_clear = flag("surface_clearance_planning", overrides)
+        self.door_edges = flag("door_passage_edges", overrides)   # doors = passage edges (INC-2026-12-20-13)
+        self._doors_cache = (None, [])
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
@@ -92,15 +95,41 @@ class Mission:
         closed = [(c[0], c[1], r) for c in list(self.closed_doors) + list(extra)]
         if self.surface_clear:                           # flag surface_clearance_planning (user 2026-12-20)
             u = self.cfg["uav"]
-            return G.blocked_mask_surface(self.map, u["wall_surface_clearance_m"], self.clear, u["door_narrow_m"],
+            # with door edges NO throat carving: open space keeps the full surface clearance everywhere (option c)
+            narrow = 0.0 if self.door_edges else u["door_narrow_m"]
+            return G.blocked_mask_surface(self.map, u["wall_surface_clearance_m"], self.clear, narrow,
                                           True, self._discs() + closed)
         return G.blocked_mask(self.map, self.clear, True, self._discs() + closed)
+
+    def doors(self):
+        """All doors in the fine map (cached per map update)."""
+        fine = self.door_map if self.door_map is not None else self.map
+        key = hash(tuple(fine.cells))                      # content, not identity: the mock updates cells in place
+        if self._doors_cache[0] != key:
+            self._doors_cache = (key, find_doors(fine, self.cfg["uav"]))
+        return self._doors_cache[1]
+
+    def door_graph(self, extra=()):
+        """(open-space mask with the door throats blocked, door edges) - flag door_passage_edges."""
+        doors = self.doors()
+        mask = open_space_mask(self.map, self.blocked(extra), doors)
+        ps = portals(self.map, mask, doors, self.cfg["uav"], closed=list(self.closed_doors) + list(extra))
+        return mask, ps
 
     def _fly_to(self, xy, z=None, yaw=None) -> bool:
         """Plan and fly to xy. With door_align_crossing a door is never crossed unaligned (user 2026-12-20): a door
         that cannot be planned aligned is closed for this plan and the planner looks for another route."""
         self.dest = (tuple(xy), z, yaw)
         st = self.f.state()
+        if self.door_edges:
+            mask, ps = self.door_graph()
+            wps, used = plan_through_doors(self.map, mask, st.xy, xy, ps, self.cfg["uav"])
+            if wps is None:
+                return False
+            for d in used:
+                self._ev("door_crossing", f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
+            self.f.follow(wps, self.alt if z is None else z, yaw)
+            return True
         extra: list = []
         for _ in range(5):
             blocked = self.blocked(extra)
@@ -376,7 +405,11 @@ class Mission:
         if self.t - (self.explore_t0 or self.t) > self.cfg["uav"]["explore_max_s"]:
             self._ev("explore_timeout", "")
             self._end_search(NOT_FOUND); return
-        g = self.explorer.next_goal(self.map, self.blocked(), self.seen, st.xy)
+        if self.door_edges:
+            mask, ps = self.door_graph()
+            g = self.explorer.next_goal(self.map, mask, self.seen, st.xy, portal_links(self.map, ps))
+        else:
+            g = self.explorer.next_goal(self.map, self.blocked(), self.seen, st.xy)
         if g is None:
             self._end_search(NOT_FOUND); return
         kind, x, y, hd = g

@@ -152,5 +152,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-20 S3 explore run 6 STOPPED (GAZEBO, n=1, door_align + surface_clearance + slam_mapping_only ON; `docs/results/2026-12-20_s3_explore_run6.md`): SLAM fix works (map->odom 0.000 m / 0 deg, false cells 260). New cause: doors A-B and B-C closed for planning: 0.1 m any-occupied downsampling + one extra jamb cell -> 0.8 m opening, cell centres exactly 0.45 m = wall_clearance_m -> no_path_home, landed in room B 4.82 m from the pad. Needs the user's decision (door margin). 149 host tests.
 
+- 2026-12-20 user: option c (design.md §12.12): doors = passage edges approach -> exit in the door-crossing mode, 0.53 m clearance everywhere else, no reduced clearance; flag `door_passage_edges` (default OFF), INC-13 logged with the fix. Mock dev 3/3 with all flags (d02: 6 crossings measured + aligned). 162 host tests. Explore run 7 next.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
