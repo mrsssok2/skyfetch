@@ -119,6 +119,13 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - The hexapod needs **1 ms physics** (`sim/worlds/default_1ms.sdf`); at PX4's 4 ms it does not walk (INC-11). Standing RTF at 1 ms is also 0.42.
   - Hexapod with sensors:=true in PX4's world: strip its own Sensors/Imu plugins (`world_systems:=true`, INC-09).
   - User 2026-12-20: S3 plan approved. S3 = drone-only at 4 ms; doorway too tight = > 0.07 m off the centreline or any contact (STOP before any world change). Before S5: can held-out (teleport walking) use 4 ms? Test arm grasp at 4 ms first (design.md §12.7).
+- 2026-12-20 S3 STOPPED at step 1 (GAZEBO, n=1 valid run; `docs/results/2026-12-20_s3_doorway.md`):
+  - Built: `sim/gen_world.py` → `sim/worlds/skyfetch_lab.sdf` (tested vs world_spec), drone `x500_skyfetch_lidar` (lidar + GT odom), `skyfetch_uav/ev_bridge` (EV from GT, EKF2_EV_CTRL 11), `mission_node` (NOT run yet), `scripts/s3_run.sh`, `scripts/s3_doorway.py`.
+  - PX4 params: set at start AND re-applied after start with read-back (x500 airframe set-default overrides startup values: INC-2026-12-20-02). Px4Ros/EV send timestamp 0 (PX4 stamps on arrival).
+  - EV axis check PASS (PX4 vs GT ≤ 0.002 m, signs OK).
+  - **Doorway: B-C max lateral 0.073 m > 0.07 → TOO TIGHT by the rule**; max happens ~0.6 m before the wall after the turn; inside the wall thickness ≤ 0.059 m; holds ≤ 0.056 m.
+  - **Wall contact detection does NOT work** (positive-control probe gave 0 messages): cause open.
+  - Waiting for the user's decision (results note: options a / b / c). Exploration NOT run.
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

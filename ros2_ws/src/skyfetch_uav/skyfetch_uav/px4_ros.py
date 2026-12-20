@@ -84,8 +84,12 @@ class Px4Ros:
         return self.odom is not None and self.vstatus is not None and self.land is not None
 
     # ---- Px4Mock-compatible inputs ------------------------------------------------------------------------------
-    def _stamp(self) -> int:
-        return int(self.node.get_clock().now().nanoseconds / 1000)
+    @staticmethod
+    def _stamp() -> int:
+        """0 = PX4 stamps the message on arrival with its own clock (ucdr deserializer: `if (timestamp == 0) timestamp =
+        hrt_absolute_time()`). Any other value is treated as AGENT wall-clock time and shifted by the timesync offset,
+        so a ROS sim-time stamp would be meaningless there (S3 finding; in S2 PX4 happened to clamp it to 'now')."""
+        return 0
 
     def offboard_control_mode(self, t: float) -> None:
         m = OffboardControlMode()

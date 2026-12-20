@@ -38,3 +38,30 @@ def flu_to_frd(v):
 
 def frd_to_flu(v):
     return flu_to_frd(v)
+
+
+# ---- quaternions (w, x, y, z) ---------------------------------------------------------------------------------------
+_S = math.sqrt(0.5)
+_Q_NED_ENU = (0.0, _S, _S, 0.0)        # rotation ENU -> NED (swap x/y, flip z)
+_Q_FLU_FRD = (0.0, 1.0, 0.0, 0.0)      # rotation FRD -> FLU body (180 deg about x)
+
+
+def qmul(a, b):
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return (aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw)
+
+
+def quat_enu_flu_to_ned_frd(q):
+    """Attitude of a FLU body in ENU (ROS / Gazebo) -> attitude of the FRD body in NED (PX4 VehicleOdometry.q).
+    Example: a drone facing east is identity in ENU and yaw +90 deg (east) in NED."""
+    out = qmul(qmul(_Q_NED_ENU, q), _Q_FLU_FRD)
+    return out if out[0] >= 0 else tuple(-v for v in out)
+
+
+def yaw_of(q) -> float:
+    w, x, y, z = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))

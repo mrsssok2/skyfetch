@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply config/px4_params.yaml to the RUNNING PX4 SITL instance via its `px4-param` client (run in the PX4 build dir,
 inside the container). S2 skips the indoor estimator params (EKF2_*, COM_ARM_WO_GPS): GPS stays on for the smoke test;
-external vision comes in S3. Prints each set + read-back and fails if a value does not read back."""
+external vision comes in S3 (`--all`: apply every param, S3). Prints each set + read-back and fails if a value does not read back."""
 import subprocess
 import sys
 
@@ -14,11 +14,11 @@ def run(*args) -> str:
     return subprocess.run(["./bin/px4-param", *args], capture_output=True, text=True, timeout=20).stdout
 
 
-def main(path: str) -> int:
+def main(path: str, apply_all: bool = False) -> int:
     params = yaml.safe_load(open(path))["params"]
     bad = 0
     for k, v in params.items():
-        if k.startswith(SKIP_PREFIX):
+        if not apply_all and k.startswith(SKIP_PREFIX):
             print(f"skip {k} (S3)")
             continue
         run("set", k, str(v))
@@ -30,4 +30,4 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv[1], "--all" in sys.argv[2:]))     # --all (S3): also the indoor estimator params

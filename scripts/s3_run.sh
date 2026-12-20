@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# S3 Gazebo runs (drone only, 4 ms physics, user 2026-12-20), ONE container, under the shared lock for the whole run.
+#   scripts/s3_run.sh doorway     EV axis check + doorway position-hold check (scripts/s3_doorway.py)
+#   scripts/s3_run.sh explore     full exploration of skyfetch_lab with lidar + slam_toolbox, return, land (mission_node)
+# World sim/worlds/skyfetch_lab.sdf; drone sim/models/x500_skyfetch_lidar spawned on the pad, PX4 attaches to it;
+# every config/px4_params.yaml value is set at PX4 start (PX4_PARAM_*), incl. external vision from ground truth.
+# Output: results/s3/<mode>_<ts>/ (ram.tsv, procs.tsv, logs, result json, contacts, summary.txt)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MODE=${1:?doorway|explore}
+IMAGE=skyfetch/px4:jazzy-v1.17.0
+NAME=skyfetch_s3_$$
+REPO=$(pwd)
+avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
+source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s3_$MODE" || exit 1
+out=results/s3/${MODE}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
+cin=/home/ubuntu/skyfetch/$out
+WORLD=skyfetch_lab
+UAV=x500_lidar_0
+PARAMS=$(python3 -c "import yaml; p=yaml.safe_load(open('config/px4_params.yaml'))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))")
+
+cleanup() {
+  kill "${sampler:-}" "${psamp:-}" "${gpus:-}" 2>/dev/null || true
+  docker logs "$NAME" > "$out/container.log" 2>&1 || true
+  docker stop -t 5 "$NAME" > /dev/null 2>&1 || true            # only the container this script started
+  docker rm "$NAME" > /dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+docker run -d --name "$NAME" --init --memory 6g --network none \
+  --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e GALLIUM_DRIVER=d3d12 -e MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA \
+  -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
+  -e ROS_DOMAIN_ID=7 -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e GZ_PARTITION=skyfetch_s3 \
+  -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/opt/px4/Tools/simulation/gz/models:/opt/px4/Tools/simulation/gz/worlds \
+  -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
+echo "container $NAME started"
+scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
+( while true; do docker exec "$NAME" ps -eo rss=,comm= 2>/dev/null | sort -rn | head -10 | \
+    awk -v t="$(date +%s)" '{printf "%s\t%s\t%s\n", t, $2, $1}' >> "$out/procs.tsv"; sleep 5; done ) & psamp=$!
+( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null \
+    | awk -v t="$(date +%s)" '{print t", "$0}' >> "$out/gpu.csv"; sleep 5; done ) & gpus=$!
+
+dx() { docker exec "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
+dxd() { docker exec -d "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
+WS="cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash"
+
+dx "cd /home/ubuntu/skyfetch/ros2_ws && colcon build --packages-select skyfetch_uav skyfetch_bringup > $cin/colcon.log 2>&1" \
+  || { echo "colcon failed"; tail -20 "$out/colcon.log"; exit 4; }
+t0=$(date +%s)
+dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --headless-rendering \
+     /home/ubuntu/skyfetch/sim/worlds/skyfetch_lab.sdf > $cin/gz.log 2>&1"
+for i in $(seq 60); do dx "gz topic -l 2>/dev/null | grep -q /world/$WORLD/clock" && break; sleep 1; done
+echo "gz up after $(( $(date +%s) - t0 )) s"
+dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+    --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar/model.sdf\" name: \"$UAV\" \
+    pose: {position: {x: 1, y: 1, z: 0.27}}'" > "$out/spawn_uav.txt" 2>&1 || { echo "uav spawn failed"; exit 4; }
+dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
+     /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \
+     --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
+dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
+dxd "gz topic -e -t /skyfetch_lab/wall_contacts > $cin/contacts.txt 2>&1"
+dxd "mkdir -p /opt/px4/build/px4_sitl_default/rootfs && cd /opt/px4/build/px4_sitl_default/rootfs && \
+     PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=$WORLD PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_NAME=$UAV PX4_UXRCE_DDS_NS=uav \
+     HEADLESS=1 $PARAMS ../bin/px4 -d > $cin/px4.log 2>&1"
+dxd "MicroXRCEAgent udp4 -p 8888 > $cin/agent.log 2>&1"
+for i in $(seq 120); do grep -q 'Startup script returned successfully' "$out/px4.log" 2>/dev/null && break; sleep 1; done
+[ "$(stat -c %s "$out/px4.log")" -lt 5000000 ] || { echo "px4.log too big"; exit 5; }
+# PX4_PARAM_* is applied BEFORE the airframe; a value equal to the compiled default is not marked as user-set, so the
+# airframe's `param set-default` can replace it (4001_gz_x500 sets NAV_DLL_ACT 2: INC-2026-12-20-02). So every value is
+# set again now and read back; any mismatch stops the run.
+dx "cd /opt/px4/build/px4_sitl_default && python3 /home/ubuntu/skyfetch/scripts/s2_px4_params.py /home/ubuntu/skyfetch/config/px4_params.yaml --all" \
+  > "$out/params.log" 2>&1 || { echo "param apply / read-back failed"; cat "$out/params.log"; exit 6; }
+grep -c "^ok " "$out/params.log" | sed 's/^/params ok: /'
+# readiness = commander's "Ready for takeoff!" (all arming checks pass). On failure, dump estimator + params + checks.
+PXL="cd /opt/px4/build/px4_sitl_default && ./bin/px4-listener"
+ready=0
+for i in $(seq 90); do grep -q 'Ready for takeoff' "$out/px4.log" && { ready=1; break; }; sleep 1; done
+dx "$PXL estimator_status_flags -n 1; $PXL vehicle_local_position -n 1; $PXL estimator_status -n 1" > "$out/estimator_at_ready.txt" 2>&1 || true
+dx "cd /opt/px4/build/px4_sitl_default && for k in NAV_DLL_ACT COM_ARM_WO_GPS COM_OF_LOSS_T COM_DISARM_LAND COM_RC_IN_MODE; do ./bin/px4-param show \$k; done; ./bin/px4-commander check" > "$out/checks_at_ready.txt" 2>&1 || true
+[ $ready = 1 ] || { echo "PX4 not ready for takeoff after 90 s (see estimator_at_ready.txt, checks_at_ready.txt)"; grep -E "Preflight Fail" "$out/px4.log" | sort | uniq -c | tail -6; exit 5; }
+echo "PX4 ready for takeoff after $(( $(date +%s) - t0 )) s"
+dx "cd /opt/px4/build/px4_sitl_default && for k in EKF2_EV_CTRL EKF2_HGT_REF EKF2_GPS_CTRL COM_ARM_WO_GPS MPC_XY_VEL_MAX COM_OBL_RC_ACT; do ./bin/px4-param show \$k | grep -E '^ *[x+* ]+ ' ; done" > "$out/params_readback.txt" 2>&1 || true
+
+set +e
+if [ "$MODE" = doorway ]; then
+  dx "$WS && cd /home/ubuntu/skyfetch && timeout 1200 python3 scripts/s3_doorway.py $cin/doorway.json" > "$out/run.log" 2>&1
+  rc=$?
+  tail -1 "$out/run.log"
+  # positive control for the contact sensors: a 0.2 m box spawned overlapping the west wall (x -0.1..0) at y 2.0 must
+  # produce contact messages; otherwise "0 contacts" in the flight proves nothing
+  n0=$(grep -c "collision" "$out/contacts.txt" 2>/dev/null || true)
+  dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+      --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/contact_probe/model.sdf\" name: \"contact_probe\" \
+      pose: {position: {x: 0.05, y: 2.0, z: 0.5}}'" \
+    > "$out/contact_probe_spawn.txt" 2>&1 || true
+  sleep 4
+  n1=$(grep -c "collision" "$out/contacts.txt" 2>/dev/null || true)
+  echo "contact_probe: lines before=${n0:-0} after=${n1:-0}" | tee "$out/contact_probe.txt"
+else
+  dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan > $cin/bridge_scan.log 2>&1"
+  dxd "ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
+       --params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_toolbox.yaml \
+       -p use_sim_time:=true -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
+  dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json" \
+    > "$out/run.log" 2>&1
+  rc=$?
+  grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-2000
+fi
+set -e
+dx "gz model -m $UAV -p" > "$out/gz_pose_end.txt" 2>&1 || true
+ncontact=$(grep -c "collision" "$out/contacts.txt" 2>/dev/null || true)
+[ -f "$out/contact_probe.txt" ] && ncontact="${n0:-0} during the flight; probe: $(cat "$out/contact_probe.txt")"
+{
+  echo "mode=$MODE rc=$rc wall_s=$(( $(date +%s) - t0 ))"
+  echo "wall_contact_lines=${ncontact:-0}"
+  echo "wsl_used_peak_mb=$(awk 'NR>1{if($2>m)m=$2}END{print m}' "$out/ram.tsv")"
+  echo "wsl_avail_min_mb=$(awk 'NR>1{if(m==""||$3<m)m=$3}END{print m}' "$out/ram.tsv")"
+  echo "container_peak_mib=$(awk 'NR>1 && $4!="-"{gsub("MiB","",$4); if($4+0>m)m=$4+0}END{print m}' "$out/ram.tsv")"
+  echo "gpu_mem_used_peak_mib=$(awk -F', ' '{if($2>m)m=$2}END{print m}' "$out/gpu.csv") (whole GPU)"
+  echo "process_rss_peak_mb:"; awk -F'\t' '{if($3>m[$2])m[$2]=$3}END{for(k in m)printf "  %s %d\n", k, m[k]/1024}' "$out/procs.tsv" | sort -k2 -rn | head -8
+} | tee "$out/summary.txt"
+exit $rc

@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- S3 positive control for the wall contact sensors: a 0.2 m box spawned overlapping a wall must produce contacts. -->
+<sdf version="1.9">
+  <model name="contact_probe">
+    <link name="l">
+      <inertial><mass>0.2</mass><inertia><ixx>1e-3</ixx><iyy>1e-3</iyy><izz>1e-3</izz></inertia></inertial>
+      <collision name="c"><geometry><box><size>0.2 0.2 0.2</size></box></geometry></collision>
+      <visual name="v"><geometry><box><size>0.2 0.2 0.2</size></box></geometry></visual>
+    </link>
+  </model>
+</sdf>

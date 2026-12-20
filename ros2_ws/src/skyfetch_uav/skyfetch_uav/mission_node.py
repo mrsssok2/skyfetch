@@ -1,0 +1,210 @@
+"""Drone mission node (S3): the S1 Mission + Flight + SafetyFilter on PX4 through Px4Ros, map from slam_toolbox.
+
+Inputs:  /uav/map (OccupancyGrid, slam_toolbox) -> mission grid (0.1 m); PX4 odometry (Px4Ros);
+         /uav/gt_odom (Gazebo ground truth: ONLY for measuring + the NeverMonitor, never for control).
+Outputs: PX4 offboard setpoints / commands; TF uav/odom -> uav/base_link (from PX4 odometry, ENU) + static
+         uav/base_link -> uav/lidar_link; JSON result at `out` when the mission is DONE and the drone is disarmed.
+Camera: S3 has no detector; on_camera() is called at the camera rate to book the floor the camera WOULD cover
+(geometry only, nothing is rendered). Asking for a target that is not in the world = explore everything, NOT_FOUND,
+return, land (the d02 pattern).
+"""
+import json
+import math
+import time
+
+import rclpy
+from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import OccupancyGrid, Odometry
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rosgraph_msgs.msg import Clock
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
+
+from skyfetch_core import grid as G
+from skyfetch_core import world_spec as W
+from skyfetch_core.config import load_yaml, safety as load_safety
+from skyfetch_core.flight import Flight
+from skyfetch_core.mission import Mission
+from skyfetch_core.occupancy import coverage, fill_grid
+from skyfetch_core.safety import SafetyFilter
+from skyfetch_core.scoring import NeverMonitor
+from skyfetch_uav.px4_ros import Px4Ros
+
+LIDAR_Z = 0.15
+
+
+class MissionNode(Node):
+    def __init__(self):
+        super().__init__("uav_mission", parameter_overrides=[Parameter("use_sim_time", Parameter.Type.BOOL, True)])
+        self.declare_parameter("out", "/tmp/uav_mission.json")
+        self.declare_parameter("ask_class", "can")
+        self.declare_parameter("ask_color", "red")
+        self.declare_parameter("wall_timeout_s", 3000.0)
+        self.out = self.get_parameter("out").value
+        self.cfg = load_yaml("mission.yaml")
+        self.scfg = load_safety()
+        self.dt = 1.0 / self.cfg["uav"]["setpoint_rate_hz"]
+        self.px4 = Px4Ros(self, "uav")
+        self.truth = G.truth_grid()
+        self.grid = G.Grid(self.truth.w, self.truth.h, self.truth.res, self.truth.origin)
+        self.mission = None
+        self.never = NeverMonitor(self.scfg)
+        self.gt = None
+        self.gt_prev = None
+        self.trace = []                    # (t, state, gt x, y, z, px4 x, y, z)
+        self.land_trace = []
+        self.maps = 0
+        self.rtf, self.last_clock = [], None
+        self.wall0 = time.time()
+        self.t_start = None
+        self.done = False
+        self.min_wall = (float("inf"), None)
+        self.tf = TransformBroadcaster(self)
+        st = TransformStamped()
+        st.header.frame_id, st.child_frame_id = "uav/base_link", "uav/lidar_link"
+        st.transform.translation.z = LIDAR_Z
+        st.transform.rotation.w = 1.0
+        self.static_tf = StaticTransformBroadcaster(self)
+        self.static_tf.sendTransform(st)
+        self.create_subscription(OccupancyGrid, "/uav/map", self.on_map, 1)
+        self.create_subscription(Odometry, "/uav/gt_odom", self.on_gt, 20)
+        self.create_subscription(Clock, "/clock", self.on_clock, 10)
+        self.create_timer(self.dt, self.tick)
+        self.create_timer(1.0 / self.cfg["camera"]["rate_hz"], self.on_camera_timer)
+
+    # ---- inputs -------------------------------------------------------------------------------------------------
+    def on_clock(self, m):
+        s, w = m.clock.sec + m.clock.nanosec * 1e-9, time.time()
+        if self.last_clock is None:
+            self.last_clock = (s, w)
+        elif w - self.last_clock[1] >= 5.0:
+            self.rtf.append(round((s - self.last_clock[0]) / (w - self.last_clock[1]), 3))
+            self.last_clock = (s, w)
+
+    def on_map(self, m: OccupancyGrid):
+        i = m.info
+        fill_grid(self.grid, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
+        self.maps += 1
+
+    def on_gt(self, m: Odometry):
+        p = m.pose.pose.position
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        if self.gt is not None and t > self.gt[0]:
+            self.gt_prev = self.gt
+        self.gt = (t, p.x, p.y, p.z)
+
+    def on_camera_timer(self):
+        if self.mission is not None and self.mission.state not in ("IDLE", "DONE"):
+            self.mission.on_camera()
+
+    def now(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    # ---- helpers ------------------------------------------------------------------------------------------------
+    def gt_vel(self):
+        if self.gt is None or self.gt_prev is None:
+            return 0.0, 0.0
+        dt = self.gt[0] - self.gt_prev[0]
+        if dt <= 0:
+            return 0.0, 0.0
+        return math.hypot(self.gt[1] - self.gt_prev[1], self.gt[2] - self.gt_prev[2]) / dt, (self.gt[3] - self.gt_prev[3]) / dt
+
+    def publish_tf(self, st):
+        tr = TransformStamped()
+        tr.header.stamp = self.get_clock().now().to_msg()
+        tr.header.frame_id, tr.child_frame_id = "uav/odom", "uav/base_link"
+        tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z = st.x, st.y, st.z
+        yaw = self.mission.f.heading_enu() if self.mission else 0.0
+        tr.transform.rotation.z, tr.transform.rotation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        self.tf.sendTransform(tr)
+
+    # ---- main loop ----------------------------------------------------------------------------------------------
+    def tick(self):
+        t = self.now()
+        if time.time() - self.wall0 > self.get_parameter("wall_timeout_s").value:
+            self.finish("wall timeout")
+            return
+        if self.mission is None:
+            if not (self.px4.connect() and self.px4.ready()):
+                return
+            flight = Flight(self.px4, SafetyFilter(self.scfg), self.cfg)
+            self.mission = Mission(flight, flight.safety, self.cfg, self.grid)
+            self.get_logger().info("PX4 connected")
+        st = self.mission.f.state()
+        self.publish_tf(st)
+        if self.t_start is None:
+            if self.maps == 0 or self.gt is None:
+                return                                   # wait for the first map + ground truth
+            self.t_start = t
+            ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
+                                     "color": self.get_parameter("ask_color").value})
+            self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
+        self.mission.tick(t, self.dt, [], None)
+        if self.gt is not None:
+            gx, gy, gz = self.gt[1:]
+            vxy, vz = self.gt_vel()
+            s = self.px4.status()
+            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], [], None)
+            dw = W.dist_to_walls(gx, gy) - W.UAV_RADIUS_M
+            if gz > 0.3 and dw < self.min_wall[0]:
+                self.min_wall = (round(dw, 3), (round(gx, 2), round(gy, 2), round(gz, 2)))
+            if self.mission.state in ("LANDING", "LAND_APPROACH", "RETURN") and not s["landed"]:
+                self.land_trace.append((round(t, 2), round(gz, 3), round(vz, 3)))
+            if len(self.trace) == 0 or t - self.trace[-1][0] >= 0.5:
+                self.trace.append((round(t, 2), self.mission.state, round(gx, 3), round(gy, 3), round(gz, 3),
+                                   round(st.x, 3), round(st.y, 3), round(st.z, 3)))
+        if self.mission.state == "DONE" and not self.px4.status()["armed"]:
+            self.finish("done")
+
+    def finish(self, why):
+        if self.done:
+            return
+        self.done = True
+        m = self.mission
+        r = {"why": why, "result": m.result if m else None, "state": m.state if m else None,
+             "sim_s": round(self.now() - self.t_start, 1) if self.t_start else None,
+             "wall_s": round(time.time() - self.wall0, 1), "maps_received": self.maps,
+             "rtf": {"n": len(self.rtf), "mean": round(sum(self.rtf) / len(self.rtf), 3) if self.rtf else None,
+                     "min": min(self.rtf) if self.rtf else None, "max": max(self.rtf) if self.rtf else None},
+             "never": self.never.events, "min_wall_clearance_m": self.min_wall}
+        if m:
+            truth_free = {k for k, v in enumerate(self.truth.cells) if v == G.FREE}
+            r["map_coverage"] = coverage(self.truth, self.grid)
+            r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
+            r["events"] = m.events[-40:]
+        if self.gt is not None:
+            r["final_gt"] = [round(v, 3) for v in self.gt[1:]]
+            r["landing_err_m"] = round(math.hypot(self.gt[1] - W.PAD[0], self.gt[2] - W.PAD[1]), 3)
+        ground = self.trace[0][4] if self.trace else 0.0
+        near = [-v for _, z, v in self.land_trace if z - ground < 0.10]
+        r["touchdown_mps"] = round(max(near), 3) if near else None
+        r["touchdown_samples"] = len(near)
+        states = []
+        for row in self.trace:
+            if not states or states[-1][1] != row[1]:
+                states.append((row[0], row[1]))
+        r["states"] = states
+        r["px4_vs_gt_max_m"] = round(max((math.dist(row[2:5], row[5:8]) for row in self.trace), default=0.0), 3)
+        r["trace"] = self.trace
+        with open(self.out, "w") as fh:
+            json.dump(r, fh, indent=1)
+        self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
+            "why", "result", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
+            "touchdown_mps", "never", "min_wall_clearance_m", "px4_vs_gt_max_m")}))
+
+
+def main():
+    rclpy.init()
+    n = MissionNode()
+    try:
+        while rclpy.ok() and not n.done:
+            rclpy.spin_once(n, timeout_sec=0.05)
+    finally:
+        if not n.done:
+            n.finish("interrupted")
+        n.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

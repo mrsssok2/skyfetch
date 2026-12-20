@@ -17,7 +17,7 @@ def test_failsafes_land_never_terminate():
 
 def test_indoor_estimation():
     p = load_yaml("px4_params.yaml")["params"]
-    assert p["EKF2_GPS_CTRL"] == 0 and p["EKF2_EV_CTRL"] == 15 and p["EKF2_HGT_REF"] == 3
+    assert p["EKF2_GPS_CTRL"] == 0 and p["EKF2_EV_CTRL"] == 11 and p["EKF2_HGT_REF"] == 3
 
 
 def test_param_names_look_like_px4():
