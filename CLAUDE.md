@@ -158,5 +158,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-20 user (design.md §12.13): no NOT_FOUND unless the search is complete -> SEARCH_INCOMPLETE + unreached rooms (INC-15: runs 4-7 claimed NOT_FOUND with room C 53-63 %; run 5 corrected); doors outside the geofence ignored. 171 host tests. Explore run 8 next.
 
+- 2026-12-20 S3 explore run 8 COMPLETE (GAZEBO, n=1, all four flags ON; `docs/results/2026-12-20_s3_explore_run8.md`): search complete (0 frontiers, no unreached room), NOT_FOUND (correct), pad 0.030 m, PX4 landing detected. 8 crossings via door edges, all live-scan measured + aligned, 0.006-0.030 m off-centre, live-scan lateral 0.005-0.027 m, 0 contacts; open-space min gap 0.175 m, door 0.090; map free 96.0 % / walls 80.2 %; SLAM 0.000 m; touchdown 0.250; RTF 1.000; WSL peak 2371 MB. NOT tested: B-C via door edge, SEARCH_INCOMPLETE in Gazebo, escape (not logged).
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
