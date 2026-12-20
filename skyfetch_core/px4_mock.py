@@ -9,6 +9,9 @@ Behaviour modelled (config/px4_params.yaml names):
   - arming is DENIED unless landed and in offboard (or position) mode; disarm in the air is DENIED (no force flag)
   - offboard stream lost for COM_OF_LOSS_T -> failsafe AUTO_LAND (COM_OBL_RC_ACT=4)
   - NAV_LAND: descend at MPC_LAND_SPEED holding xy; landed -> auto-disarm after COM_DISARM_LAND
+  - in AUTO_LAND an external trajectory_setpoint without a descent velocity restarts the land detection (PX4 v1.17:
+    it shares uORB trajectory_setpoint with the land task, the land detector's in_descend drops and ground contact
+    never holds; INC-2026-12-20-09)
   - velocity limits MPC_XY_VEL_MAX / MPC_Z_VEL_MAX_UP / _DN; first-order velocity response; battery drain when armed
 """
 from __future__ import annotations
@@ -53,6 +56,8 @@ class Px4Mock:
         self.last_ocm_t = t
 
     def trajectory_setpoint(self, t: float, position=None, velocity=None, heading=None) -> None:
+        if self.nav_state == NAV_AUTO_LAND and (velocity is None or not velocity[2] > 0.23):
+            self.ext_sp_in_land_t = t
         self.sp_pos = list(position) if position is not None else None
         self.sp_vel = list(velocity) if velocity is not None else None
         if heading is not None and not math.isnan(heading):
@@ -123,7 +128,8 @@ class Px4Mock:
                 self.landed, self.landed_since = True, t
         elif self.pos[2] < -0.05:
             self.landed, self.landed_since = False, None
-        if self.landed and self.armed and self.nav_state == NAV_AUTO_LAND and t - self.landed_since >= self.disarm_land_s:
+        since = max(self.landed_since, getattr(self, "ext_sp_in_land_t", -1e9) + 0.33) if self.landed else None
+        if self.landed and self.armed and self.nav_state == NAV_AUTO_LAND and t - since >= self.disarm_land_s:
             self.armed = False
             self.nav_state = NAV_POSCTL
             self.log.append((t, "auto_disarm", "landed"))

@@ -168,32 +168,72 @@ def _fail(pts, report, why: str, centre=None):
     return pts, []
 
 
+def _cross_ok(g: G.Grid, near_occ, c, p) -> bool:
+    """The straight line p -> c: every sample on a KNOWN free cell with no wall cell within door_cross_clear_m."""
+    L = math.dist(c, p)
+    n = max(1, int(L / (g.res / 2)))
+    for i in range(n + 1):
+        q = (p[0] + (c[0] - p[0]) * i / n, p[1] + (c[1] - p[1]) * i / n)
+        ix, iy = g.to_cell(*q)
+        if not g.inside(ix, iy) or g.get(ix, iy) != G.FREE or near_occ[iy * g.w + ix]:
+            return False
+    return True
+
+
+def _point(g, blocked, near_occ, c, n, sign, L, Lmin, step=0.05):
+    """The farthest point c + sign*n*d, d from L down to Lmin, that is passable (full clearance: the planner leg
+    starts / ends there) and whose line to c passes _cross_ok. None if no d >= Lmin works. (Explore run 2: walking
+    OUT from c stopped at clearance artefacts next to the wall and put the approach on the door centre, INC-10.)"""
+    d = L
+    while d >= Lmin - 1e-9:
+        p = (c[0] + sign * n[0] * d, c[1] + sign * n[1] * d)
+        if _passable(g, blocked, p) and _cross_ok(g, near_occ, c, p):
+            return p
+        d -= step
+    return None
+
+
 def align_path(g: G.Grid, blocked, pts, u: dict, detect_grid: G.Grid | None = None, report: list | None = None):
     """Rebuild a planner path for door crossings. Returns (waypoints, doors); doors = [{"index" of the centre waypoint,
-    "centre", "normal", "width"}]. Without doors (or when a leg cannot be planned) the input path is returned.
-    detect_grid: a finer map for finding the doors (the SLAM map at its own resolution): on the coarse planning grid
-    a rounded jamb cell can shift the door centre sideways by up to half a cell; legs are still planned on g."""
+    "centre", "normal", "width"}] (+ "truncated": True when the path now ENDS at that door's approach point because
+    the far side is not mapped far enough for an exit: the drone looks through the door and re-plans later).
+    Without doors the input path is returned; when a door cannot be planned aligned the input path is returned and
+    report gets {"centre", "why"} (the mission must NOT fly it: it closes that door and re-plans).
+    detect_grid: a finer map for finding the doors (the SLAM map at its own resolution); legs are planned on g.
+    The normal is oriented from the side we come from (not the local path heading, which can point back at the end
+    of a path inside a door, INC-10)."""
     pts = [tuple(p[:2]) for p in pts]
     doors = find_doorways(detect_grid if detect_grid is not None else g, pts, u["door_narrow_m"])
     if not doors:
         return pts, []
     clear, L = u["wall_clearance_m"], u["door_approach_m"]
+    Lmin, Emin = u.get("door_approach_min_m", L), u.get("door_exit_min_m", L)
     v, tol = u["door_cross_speed_mps"], u["door_align_tol_m"]
+    near_occ = G.blocked_mask(g, u.get("door_cross_clear_m", 0.38), False)
     out, info, cur = [pts[0]], [], pts[0]
     for d in doors:
-        if not _passable(g, blocked, d.centre):
-            return _fail(pts, report, f"door centre {d.centre} not passable", d.centre)
-        a = _along(g, blocked, d.centre, d.normal, -1.0, L)
-        b = _along(g, blocked, d.centre, d.normal, +1.0, L)
-        if a is None or b is None:
-            return _fail(pts, report, f"no approach/exit point for door {d.centre}", d.centre)
+        c, n = d.centre, d.normal
+        if (cur[0] - c[0]) * n[0] + (cur[1] - c[1]) * n[1] > 0:
+            n = (-n[0], -n[1])
+        if not _passable(g, blocked, c) and not _cross_ok(g, near_occ, c, c):
+            return _fail(pts, report, f"door centre {c} not passable", c)
+        a = _point(g, blocked, near_occ, c, n, -1.0, L, Lmin)
+        if a is None:
+            return _fail(pts, report, f"no approach point >= {Lmin} m for door {c}", c)
         leg = _leg(g, blocked, clear, cur, a)
         if leg is None:
-            return _fail(pts, report, f"no leg to the approach of door {d.centre}", d.centre)
+            return _fail(pts, report, f"no leg to the approach of door {c}", c)
+        b = _point(g, blocked, near_occ, c, n, +1.0, L, Emin)
+        door = {"centre": c, "normal": n, "width": d.width}
+        if b is None:                                   # far side not mapped: stop at the approach point, no entry
+            out += leg[1:-1]
+            out.append((a[0], a[1]))
+            info.append({"index": len(out), "centre": c, "normal": n, "width": d.width, "truncated": True})
+            return out, info
         out += leg[1:-1]
-        out.append((a[0], a[1], None, tol, "approach", {"centre": d.centre, "normal": d.normal, "width": d.width}))
-        out.append((d.centre[0], d.centre[1], v, None, "door"))
-        info.append({"index": len(out) - 1, "centre": d.centre, "normal": d.normal, "width": d.width})
+        out.append((a[0], a[1], None, tol, "approach", door))
+        out.append((c[0], c[1], v, None, "door"))
+        info.append({"index": len(out) - 1, "centre": c, "normal": n, "width": d.width})
         out.append((b[0], b[1], v, None, "exit"))
         cur = b
     leg = _leg(g, blocked, clear, cur, pts[-1])

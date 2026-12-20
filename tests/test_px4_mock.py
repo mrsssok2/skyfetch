@@ -52,7 +52,8 @@ def test_nav_land():
     t = _fly(px)
     assert px.vehicle_command(t, CMD_NAV_LAND) == ACCEPTED and px.nav_state == NAV_AUTO_LAND
     while t < 20:
-        stream(px, t)                               # still streaming: PX4 stays in land mode
+        px.offboard_control_mode(t)                 # heartbeat only: hover setpoints would block the land
+                                                    # detection (INC-2026-12-20-09, tests/test_land_stream.py)
         px.step(t, DT)
         t += DT
     assert px.landed and not px.armed and not px.failsafe

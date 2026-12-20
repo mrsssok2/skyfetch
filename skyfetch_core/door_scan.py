@@ -224,6 +224,11 @@ class DoorGate:
             else:
                 return "wait", None
         if c["phase"] == "settle":
+            n0 = door["normal"]
+            gap = (door["centre"][0] - st.x) * n0[0] + (door["centre"][1] - st.y) * n0[1]
+            if gap < 0.8 * u.get("door_approach_min_m", 1.0):          # safety net (explore run 2, INC-10)
+                self.cur = None
+                return "fail", f"too close to the door to measure ({gap:.2f} m before it)"
             sc = self.scan_fn()
             if sc is None or sc[0] < c["ts"] + u["door_scan_settle_s"]:
                 if t - c["ts"] > u["door_scan_settle_s"] + 3.0:

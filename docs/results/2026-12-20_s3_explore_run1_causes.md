@@ -19,7 +19,9 @@ PX4 v1.17.0 source read from our image (`skyfetch/px4:jazzy-v1.17.0`, `/opt/px4/
   - Event `no_path_home` plus a snapshot of both maps and the keep-outs at that moment.
   - The node saves all events (it kept only the last 40) and every state change at the control rate.
 
-## 2. PX4 did not detect the floor landing: NOT found
+## 2. PX4 did not detect the floor landing: NOT found from run 1's files → FOUND in run 2's ulog (INC-2026-12-20-09)
+**Update after explore run 2:** the ulog shows our node's offboard hover setpoints (vz NaN) kept arriving on PX4's `trajectory_setpoint` during AUTO_LAND and reset the land detector's `in_descend`; hypothesis (a)/(b) below were wrong. See `2026-12-20_s3_explore_run2.md`.
+
 **Saved** (`px4_on_ground_state.txt`, one snapshot at PX4 time about 565 s; touchdown was at 337.3 s):
 - `vehicle_land_detected`:
   - ground_contact False, has_low_throttle **False**;

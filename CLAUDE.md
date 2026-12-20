@@ -138,6 +138,8 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - Map: free known 79.2 %, walls 50.3 %; rooms A 91 / B 96 / C 45 / D 84 %. Doors found on the lidar map: lateral error 0.02-0.07 m.
   - Landed in room D (4.67 m from pad), PX4 never detected the floor landing: both root causes open. RTF 0.999, WSL peak 2464 MB.
   - slam_toolbox is a lifecycle node: s3_run.sh activates it (INC-06). Node saves both maps now. 108 host tests.
+- 2026-12-20 user: run-1 causes from saved files first; door centre from the live lidar scan at the alignment point (unclear edges = not aligned); never cross unaligned (hover, re-measure once, another route or stop + report) (design.md §12.9).
+- 2026-12-20 S3 explore run 2 STOPPED (GAZEBO, n=1, flag ON; `docs/results/2026-12-20_s3_explore_run2.md`): drone flew into door D-A without stopping at the alignment point (zone off-centre 0.0955 m, gap 0.111 m, 0 contacts, not crossed; INC-10 fixed + tested, NOT re-flown); measurement failed twice → mission stopped, landed in the doorway. PX4 floor-landing cause FOUND in the ulog: our hover setpoints during AUTO_LAND (INC-09, fixed). Room-D landing of run 1 = no path home (INC-08). 0 crossings, so the live-scan centreline is NOT tested in Gazebo. 130 host tests.
 
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

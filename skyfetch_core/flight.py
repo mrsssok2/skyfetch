@@ -120,6 +120,10 @@ class Flight:
         if not self.streaming:
             return
         self.px4.offboard_control_mode(t)
+        if self.mode == "landing":
+            # PX4 AUTO_LAND owns trajectory_setpoint: ours (hover, vz NaN) on the same uORB topic made the land
+            # detector drop in_descend and it never detected the landing (INC-2026-12-20-09). Heartbeat only.
+            return
         self.px4.trajectory_setpoint(t, position=frames.enu_to_ned(tuple(self.carrot)),
                                      heading=frames.yaw_enu_to_ned(self.yaw))
         self.sent += 1

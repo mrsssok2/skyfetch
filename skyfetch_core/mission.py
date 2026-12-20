@@ -109,7 +109,8 @@ class Mission:
             if not why:
                 pts = wps
                 for d in doors:
-                    self._ev("door_crossing", f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
+                    kind = "door_stop_before" if d.get("truncated") else "door_crossing"
+                    self._ev(kind, f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
                 break
             for w in why:
                 self._ev("door_align_failed", f"plan: {w['why']}")
@@ -135,6 +136,7 @@ class Mission:
         info, self.f.door_failed = self.f.door_failed, None
         c = info["centre"]
         self._ev("door_align_failed", f"{c[0]:.2f},{c[1]:.2f} {info['why']}")
+        self._snapshot("door_align_failed")
         self.closed_doors.append(tuple(c))
         if self.dest is not None and self._fly_to(*self.dest):
             self._ev("door_reroute", f"{c[0]:.2f},{c[1]:.2f}")

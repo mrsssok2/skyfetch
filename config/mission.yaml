@@ -15,6 +15,9 @@ uav:
   # door crossing (flag door_align_crossing; user 2026-12-20 option b: change the flight, not the world)
   door_narrow_m: 1.4           # a free gap narrower than this along the path is a door
   door_approach_m: 1.2         # approach / exit point this far before / past the door, on its centreline
+  door_approach_min_m: 1.0     # ... the approach may be shortened to this, no less (explore run 2: it fell onto the door centre)
+  door_exit_min_m: 0.6         # ... the exit to this; a far side not mapped that far = stop at the approach point
+  door_cross_clear_m: 0.38     # approach->centre->exit line: known free, no wall cell within this (x500 half-span)
   door_align_tol_m: 0.04       # on the MEASURED centreline, wait until the drone is this close to it ...
   door_align_max_s: 5.0        # ... at most this long; then hover + re-measure once; then the door failed (never crossed unaligned; user 2026-12-20)
   door_cross_speed_mps: 0.25   # carrot speed from the alignment point through the door to the exit point

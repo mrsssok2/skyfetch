@@ -332,3 +332,63 @@ def test_no_path_home_is_an_event_with_a_map_snapshot():
     snap = m.snapshots[-1]
     assert snap["why"] == "no_path_home" and math.dist(snap["xy"], (2.0, 6.0)) < 0.05
     assert snap["maps"]["mission"]["cells"] == g.cells and "closed_doors" in snap
+
+
+# ---- explore run 2 (INC-2026-12-20-10): the approach point fell onto the door centre -------------------------
+def _cuts(g, pred, val):
+    g = g.copy()
+    for k in range(len(g.cells)):
+        x, y = g.to_world(k % g.w, k // g.w)
+        if pred(x, y):
+            g.cells[k] = val
+    return g
+
+
+def test_approach_is_not_collapsed_by_blocked_cells_next_to_the_wall():
+    """On the 0.1 m SLAM grid, cells just in front of the wall plane can be inside the 0.45 m clearance while the
+    door centre is passable. Walking out from the centre stopped there: approach point = door centre."""
+    from skyfetch_core.doors import align_path
+    g = G.truth_grid()
+    blocked = G.blocked_mask(g, U["wall_clearance_m"], True)
+    for y in (3.75, 3.85):                                     # clearance artefacts in front of door D-A (A side)
+        ix, iy = g.to_cell(2.0, y)
+        blocked[iy * g.w + ix] = True
+    out, info = align_path(g, blocked, [(2.0, 2.0), (2.0, 6.0)], U)
+    assert len(info) == 1
+    app = out[info[0]["index"] - 1]
+    assert U["door_approach_min_m"] - 1e-9 <= math.dist(app[:2], info[0]["centre"]) <= U["door_approach_m"] + 1e-9
+    assert app[1] < 3.0 and app[4] == "approach"
+
+
+def test_normal_points_from_the_side_we_come_from(monkeypatch):
+    """A detection with a normal pointing back at us (a path ending in the door with a backward last segment) must
+    still put the approach on OUR side."""
+    import skyfetch_core.doors as D
+    g = G.truth_grid()
+    blocked = G.blocked_mask(g, U["wall_clearance_m"], True)
+    monkeypatch.setattr(D, "_detect", lambda grid, pts, narrow: [D.Doorway((2.0, 3.97), (0.0, -1.0), 1.0)])
+    out, info = D.align_path(g, blocked, [(1.43, 0.72), (2.0, 6.0)], U)
+    app = out[info[0]["index"] - 1]
+    assert app[1] < 3.0 and info[0]["normal"][1] > 0
+
+
+def test_unmapped_far_side_ends_the_path_at_the_approach_point():
+    """Room D not mapped yet: no exit -> do not enter the door; fly to the approach point (look through it)."""
+    from skyfetch_core.doors import align_path
+    g = _cuts(G.truth_grid(), lambda x, y: y > 4.05, G.UNKNOWN)
+    blocked = G.blocked_mask(g, U["wall_clearance_m"], True)
+    why = []
+    out, info = align_path(g, blocked, [(1.43, 0.72), (2.0, 3.96)], U, report=why)
+    assert why == []
+    assert max(p[1] for p in out) < 3.96 - U["door_approach_min_m"] + 1e-9        # never into the door zone
+    assert info and info[0].get("truncated") is True
+
+
+def test_gate_refuses_to_measure_inside_the_door():
+    """Safety net: whatever the plan, the gate does not measure (or cross) closer than 0.8 * door_approach_min_m."""
+    r = _Run((2.0, 2.0))
+    door = {"centre": (4.0, 2.0), "normal": (1.0, 0.0), "width": 1.0}
+    path = [(2.0, 2.0), (3.9, 2.0, None, U["door_align_tol_m"], "approach", door),
+            (4.0, 2.0, 0.25, None, "door"), (5.2, 2.0, 0.25, None, "exit")]
+    r.run(path)
+    assert r.f.door_failed is not None and "close" in r.f.door_failed["why"]
