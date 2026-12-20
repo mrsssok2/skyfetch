@@ -75,14 +75,15 @@ def rooms_explored(truth: G.Grid, known: G.Grid) -> dict:
     return {r: {"free_known_pct": round(100.0 * a / n, 1) if n else 0.0, "free_cells": n} for r, (a, n) in acc.items()}
 
 
-def doors_found(events) -> list[dict]:
-    """Mission events (t, 'door_crossing', 'x,y') -> nearest world door, lateral (along the span) and along (across
-    the wall) error of the drone's door centre."""
+def doors_found(events, which: str = "door_crossing") -> list[dict]:
+    """Mission events (t, which, 'x,y[,width]') -> nearest world door, lateral (along the span) and along (across the
+    wall) error of the drone's door centre. which = door_crossing (from the map, at planning) or door_measured (from
+    the live scan at the alignment point)."""
     out = []
     for t, kind, val in events:
-        if kind != "door_crossing":
+        if kind != which:
             continue
-        x, y = (float(v) for v in val.split(","))
+        x, y = (float(v) for v in val.split(",")[:2])
         name = min(W.DOORS, key=lambda n: (W.door_centre(n)[0] - x) ** 2 + (W.door_centre(n)[1] - y) ** 2)
         axis, c, lo, hi = W.DOORS[name]
         m = (lo + hi) / 2

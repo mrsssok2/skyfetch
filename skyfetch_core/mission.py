@@ -11,6 +11,7 @@ import math
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.camera import Camera
+from skyfetch_core.door_scan import DoorGate
 from skyfetch_core.doors import align_path
 from skyfetch_core.flags import flag
 from skyfetch_core.explorer import Explorer, footprint_cells
@@ -52,6 +53,12 @@ class Mission:
         self.landing_spot = None
         self.fail_count = 0
         self.ugv_result = None
+        self.scan = None                   # latest lidar scan (t, x, y, world beam angles, ranges): on_scan
+        self.closed_doors: list = []       # door centres that could not be aligned in flight: closed for this mission
+        self.dest = None                   # last _fly_to target (xy, z, yaw): re-planned around a failed door
+        self.snapshots: list = []          # maps at decisions worth analysing later (no_path_home)
+        if self.door_align:
+            self.f.gate = DoorGate(u, lambda: self.scan, self._ev)
         self.explore_t0 = None
         self.f.obstacle_ok = self._obstacle_ok
 
@@ -79,24 +86,75 @@ class Mission:
             d.append((self.ugv_xy[0], self.ugv_xy[1], self.s.ugv_m + self.margin))
         return d
 
-    def blocked(self):
-        return G.blocked_mask(self.map, self.clear, True, self._discs())
+    def blocked(self, extra=()):
+        r = self.cfg["uav"].get("door_closed_radius_m", 0.7)
+        closed = [(c[0], c[1], r) for c in list(self.closed_doors) + list(extra)]
+        return G.blocked_mask(self.map, self.clear, True, self._discs() + closed)
 
     def _fly_to(self, xy, z=None, yaw=None) -> bool:
+        """Plan and fly to xy. With door_align_crossing a door is never crossed unaligned (user 2026-12-20): a door
+        that cannot be planned aligned is closed for this plan and the planner looks for another route."""
+        self.dest = (tuple(xy), z, yaw)
         st = self.f.state()
-        blocked = self.blocked()
-        pts = plan(self.map, st.xy, xy, self.clear, blocked=blocked)
-        if pts is None:
-            return False
-        if self.door_align:
+        extra: list = []
+        for _ in range(5):
+            blocked = self.blocked(extra)
+            pts = plan(self.map, st.xy, xy, self.clear, blocked=blocked)
+            if pts is None:
+                return False
+            if not self.door_align:
+                break
             why: list = []
-            pts, doors = align_path(self.map, blocked, pts, self.cfg["uav"], detect_grid=self.door_map, report=why)
+            wps, doors = align_path(self.map, blocked, pts, self.cfg["uav"], detect_grid=self.door_map, report=why)
+            if not why:
+                pts = wps
+                for d in doors:
+                    self._ev("door_crossing", f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
+                break
             for w in why:
-                self._ev("door_align_failed", w)             # the planner path is flown: the door UNALIGNED
-            for d in doors:
-                self._ev("door_crossing", f"{d['centre'][0]:.2f},{d['centre'][1]:.2f}")
+                self._ev("door_align_failed", f"plan: {w['why']}")
+            bad = [w["centre"] for w in why if w.get("centre") is not None]
+            if not bad:
+                return False
+            extra += bad
+        else:
+            return False
         self.f.follow(pts, self.alt if z is None else z, yaw)
         return True
+
+    def on_scan(self, t: float, x: float, y: float, angles, ranges) -> None:
+        """Lidar scan taken now at (x, y); angles in the world (ENU) frame."""
+        self.scan = (t, x, y, list(angles), list(ranges))
+
+    def wants_scan(self) -> bool:
+        return self.f.gate is not None and self.f.gate.active
+
+    def _door_failed(self) -> None:
+        """Flight hovers in front of a door it could not align with (twice). Close the door; another route to the
+        same destination, else stop the mission and report (user 2026-12-20 decision 3)."""
+        info, self.f.door_failed = self.f.door_failed, None
+        c = info["centre"]
+        self._ev("door_align_failed", f"{c[0]:.2f},{c[1]:.2f} {info['why']}")
+        self.closed_doors.append(tuple(c))
+        if self.dest is not None and self._fly_to(*self.dest):
+            self._ev("door_reroute", f"{c[0]:.2f},{c[1]:.2f}")
+            self.t_state = self.t
+            return
+        self._ev("mission_stopped", "door_align_failed")
+        self.result = self.result or ABORTED
+        self.after_land = "done"
+        self._go_home()
+
+    def _snapshot(self, why: str) -> None:
+        st = self.f.state()
+        maps = {"mission": {"w": self.map.w, "h": self.map.h, "res": self.map.res, "origin": list(self.map.origin),
+                            "cells": list(self.map.cells)}}
+        if self.door_map is not None:
+            g = self.door_map
+            maps["doors"] = {"w": g.w, "h": g.h, "res": g.res, "origin": list(g.origin), "cells": list(g.cells)}
+        self.snapshots.append({"t": round(self.t, 2), "why": why, "xy": [round(st.x, 3), round(st.y, 3)],
+                               "closed_doors": [list(c) for c in self.closed_doors],
+                               "discs": [list(d) for d in self._discs()], "maps": maps})
 
     def _sync_flight(self) -> None:
         self.f.people, self.f.ugv = self.people, self.ugv_xy
@@ -221,6 +279,8 @@ class Mission:
         self.ugv_xy = ugv_xy
         self._sync_flight()
         st = self.f.state()
+        if self.f.door_failed is not None:
+            self._door_failed()
         if self.f.in_px4_land() and self.f.px4.status().get("failsafe") and self.state not in ("EMERGENCY_LAND", "DONE"):
             self._ev("land", "offboard_loss")
             self.after_land = "done"
@@ -268,8 +328,11 @@ class Mission:
     def _go_home(self) -> None:
         if self._fly_to(W.PAD):
             self._set("RETURN")
-        else:
-            self._land_at(self.f.state().xy, self.after_land or "done")
+        else:                                                # explore run 1 landed in room D here, silently
+            st = self.f.state()
+            self._ev("no_path_home", f"{st.x:.2f},{st.y:.2f}")
+            self._snapshot("no_path_home")
+            self._land_at(st.xy, self.after_land or "done")
 
     # ---- states -----------------------------------------------------------------------------------------------
     def _s_takeoff(self, st) -> None:

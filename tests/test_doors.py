@@ -147,15 +147,7 @@ def test_flight_uses_the_segment_speed_and_waits_to_align():
     assert abs(f.state().x - 5.2) < U["arrive_tol_m"]
 
 
-def test_flight_align_wait_is_capped():
-    px, f, t = _flight()
-    path = [(2.0, 2.0), (2.8, 2.0, None, 1e-9, "approach"), (3.2, 2.0, 0.25, None, "door")]   # tolerance never met
-    f.follow(path, 1.0)
-    t0 = t
-    while f.carrot[0] <= 2.8 + 1e-9:
-        f.tick(t, DT); px.step(t, DT); t += DT
-        assert t - t0 < 60
-    assert any(e[1] == "align_timeout" for e in f.events)
+# (align timeout -> never cross unaligned: tests/test_door_scan.py test_flight_without_a_gate_never_crosses_on_align_timeout)
 
 
 # ---- mission uses it only with the flag ---------------------------------------------------------------------
@@ -226,3 +218,4 @@ def test_a_door_that_cannot_be_aligned_is_reported(truth, monkeypatch):
     why = []
     out, info = D.align_path(g, blocked, [(2.0, 2.0), (6.0, 2.0)], U, report=why)
     assert info == [] and len(why) == 1 and [p[:2] for p in out] == [(2.0, 2.0), (6.0, 2.0)]
+    assert why[0]["centre"] == (4.0, 3.9) and why[0]["why"]           # which door failed: the mission closes it

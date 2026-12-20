@@ -1,6 +1,7 @@
 """Drone mission node (S3): the S1 Mission + Flight + SafetyFilter on PX4 through Px4Ros, map from slam_toolbox.
 
 Inputs:  /uav/map (OccupancyGrid, slam_toolbox) -> mission grid (0.1 m); PX4 odometry (Px4Ros);
+         /uav/scan (LaserScan, the live lidar) -> mission.on_scan: door edges at the alignment point (door_scan.py);
          /uav/gt_odom (Gazebo ground truth: ONLY for measuring + the NeverMonitor, never for control).
 Outputs: PX4 offboard setpoints / commands; TF uav/odom -> uav/base_link (from PX4 odometry, ENU) + static
          uav/base_link -> uav/lidar_link; JSON result at `out` when the mission is DONE and the drone is disarmed.
@@ -19,6 +20,7 @@ import time
 import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
+from sensor_msgs.msg import LaserScan
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ros_gz_interfaces.msg import Contacts
@@ -65,6 +67,10 @@ class MissionNode(Node):
         self.gt = None
         self.gt_prev = None
         self.trace = []                    # (t, state, gt x, y, z, px4 x, y, z)
+        self.state_log = []                # (t, state) at EVERY change (the 0.5 s trace can miss short states)
+        self.floor_since = None            # sim time the drone came to rest on the floor while still armed
+        self.px4_landed_at = None          # sim time PX4 first reported landed
+        self.scans = 0
         self.land_trace = []
         self.maps = 0
         self.rtf, self.last_clock = [], None
@@ -80,6 +86,7 @@ class MissionNode(Node):
         self.static_tf = StaticTransformBroadcaster(self)
         self.static_tf.sendTransform(st)
         self.create_subscription(OccupancyGrid, "/uav/map", self.on_map, 1)
+        self.create_subscription(LaserScan, "/uav/scan", self.on_scan, 5)
         self.create_subscription(Odometry, "/uav/gt_odom", self.on_gt, 20)
         self.create_subscription(Clock, "/clock", self.on_clock, 10)
         self.create_subscription(Contacts, "/skyfetch_lab/wall_contacts", self.on_contacts, 50)
@@ -100,6 +107,18 @@ class MissionNode(Node):
         fill_grid(self.grid, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
         fill_grid(self.fine, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
         self.maps += 1
+
+    def on_scan(self, m: LaserScan):
+        """Beam angles to the world (ENU) frame with PX4's pose + heading (what the drone knows; the lidar sits on
+        base_link's z axis, 0.15 m up, unrotated)."""
+        if self.mission is None:
+            return
+        st = self.mission.f.state()
+        yaw = self.mission.f.heading_enu()
+        angs = [yaw + m.angle_min + i * m.angle_increment for i in range(len(m.ranges))]
+        rng = [r if math.isfinite(r) and m.range_min <= r <= m.range_max else math.inf for r in m.ranges]
+        self.mission.on_scan(self.now(), st.x, st.y, angs, rng)
+        self.scans += 1
 
     def on_gt(self, m: Odometry):
         p = m.pose.pose.position
@@ -161,6 +180,8 @@ class MissionNode(Node):
                                      "color": self.get_parameter("ask_color").value})
             self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
         self.mission.tick(t, self.dt, [], None)
+        if not self.state_log or self.state_log[-1][1] != self.mission.state:
+            self.state_log.append((round(t, 2), self.mission.state))
         if self.gt is not None:
             gx, gy, gz = self.gt[1:]
             vxy, vz = self.gt_vel()
@@ -179,7 +200,21 @@ class MissionNode(Node):
             if len(self.trace) == 0 or t - self.trace[-1][0] >= 0.5:
                 self.trace.append((round(t, 2), self.mission.state, round(gx, 3), round(gy, 3), round(gz, 3),
                                    round(st.x, 3), round(st.y, 3), round(st.z, 3)))
-        if self.mission.state == "DONE" and not self.px4.status()["armed"]:
+        s = self.px4.status()
+        if s["landed"] and self.px4_landed_at is None and self.trace and self.mission.state not in ("IDLE", "TAKEOFF"):
+            self.px4_landed_at = round(t, 2)
+        # explore run 1: on the floor, armed, PX4 never detected the landing (cause open). Do not override PX4:
+        # end the run after 60 s at rest on the floor, so the script can dump PX4's land-detector inputs + the ulog.
+        if self.gt is not None and s["armed"] and self.mission.state in ("LANDING", "EMERGENCY_LAND"):
+            ground = self.trace[0][4] if self.trace else 0.0
+            if self.gt[3] - ground < 0.05 and abs(self.gt_vel()[1]) < 0.02:
+                self.floor_since = self.floor_since if self.floor_since is not None else t
+                if t - self.floor_since > 60.0:
+                    self.finish("px4_landing_not_detected")
+                    return
+            else:
+                self.floor_since = None
+        if self.mission.state == "DONE" and not s["armed"]:
             self.finish("done")
 
     def finish(self, why):
@@ -193,12 +228,18 @@ class MissionNode(Node):
              "rtf": {"n": len(self.rtf), "mean": round(sum(self.rtf) / len(self.rtf), 3) if self.rtf else None,
                      "min": min(self.rtf) if self.rtf else None, "max": max(self.rtf) if self.rtf else None},
              "never": self.never.events, "min_wall_clearance_m": self.min_wall, "safety_stop": self.safety_stop,
-             "flags": self.overrides}
+             "flags": self.overrides, "floor_since": self.floor_since, "px4_landed_at": self.px4_landed_at}
         if m:
             truth_free = {k for k, v in enumerate(self.truth.cells) if v == G.FREE}
             r["map_coverage"] = coverage(self.truth, self.grid)
             r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
-            r["events"] = m.events[-40:]
+            r["events"] = m.events
+            r["state_log"] = self.state_log
+            r["scans_received"] = self.scans
+            r["doors_measured"] = doors_found(m.events, "door_measured")
+            r["door_events"] = [e for e in m.events if e[1].startswith("door") or e[1] in ("mission_stopped", "no_path_home")]
+            r["snapshots"] = m.snapshots
+            r["closed_doors"] = m.closed_doors
             r["rooms"] = rooms_explored(self.truth, self.grid)
             r["doors_found"] = doors_found(m.events)
             r["flight_events"] = [e for e in m.f.events if e[1] != "clamp"][-40:]

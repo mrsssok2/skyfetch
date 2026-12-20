@@ -50,6 +50,8 @@ def test_rooms_explored_and_doors_found():
     f = doors_found(ev)
     assert [d["door"] for d in f] == ["A-B", "B-C"]
     assert abs(f[0]["lateral_err_m"] - 0.01) < 1e-9 and abs(f[1]["along_err_m"] - 0.03) < 1e-9
+    m = doors_found([(4.0, "door_measured", "4.010,6.005,1.000")] + ev, "door_measured")   # from the live scan
+    assert [d["door"] for d in m] == ["C-D"] and abs(m[0]["lateral_err_m"] - 0.005) < 1e-9
 
 
 def test_align_path_detects_doors_on_the_fine_grid_when_given():

@@ -9,6 +9,7 @@ from skyfetch_core import frames
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.config import load_yaml, safety as load_safety
+from skyfetch_core.door_scan import lidar_angles, scan_rects
 from skyfetch_core.flight import Flight
 from skyfetch_core.mission import Mission
 from skyfetch_core.px4_mock import Px4Mock
@@ -44,6 +45,9 @@ class MockSim:
         self.cam_period = 1.0 / self.cfg["camera"]["rate_hz"]
         self.next_cam = 0.0
         self.next_lidar = 0.0
+        self.next_scan = 0.0
+        self.rects = W.wall_rects()
+        self.beams = lidar_angles()
         self.n_td = 0
         self.detections = 0
 
@@ -86,6 +90,12 @@ class MockSim:
         if self.t >= self.next_lidar:
             self._lidar(st.x, st.y)
             self.next_lidar += 0.5
+        if self.t >= self.next_scan:                       # the S3 lidar (5 Hz), only while a door is being measured
+            self.next_scan += 0.2
+            if self.mission.wants_scan():
+                yaw = self.flight.heading_enu()
+                angs = [yaw + a for a in self.beams]
+                self.mission.on_scan(self.t, st.x, st.y, angs, scan_rects(self.rects, st.x, st.y, angs))
         if self.t >= self.next_cam:
             if not st.landed:
                 self._camera(st)

@@ -4,7 +4,8 @@ The drone knows only its own map, so a door is found from the map: a sample on t
 measured through the sample in its narrowest direction, is below door_narrow_m (walls -> only near a wall gap).
 The door centre is the midpoint of the two jamb hits; the door normal is perpendicular to the jamb line, pointing
 along the travel. The path is then rebuilt as
-    start -(planner)-> approach (door_approach_m before the centre on the normal; Flight waits there until aligned)
+    start -(planner)-> approach (door_approach_m before the centre on the normal; there Flight's gate measures the
+                       door in the live scan and realigns on that centreline: skyfetch_core/door_scan.py)
           -> centre -> exit (door_approach_m past it)   [both at door_cross_speed_mps]   -(planner)-> next door / goal
 Approach / exit points are shortened to the farthest passable point when the map does not allow the full distance.
 
@@ -160,9 +161,10 @@ def _leg(g, blocked, clear, a, b):
     return list(pts[:-1]) + [b]
 
 
-def _fail(pts, report, why: str):
+def _fail(pts, report, why: str, centre=None):
+    """report gets {"centre": the door's centre or None, "why"}: the mission closes that door for this plan."""
     if report is not None:
-        report.append(why)
+        report.append({"centre": centre, "why": why})
     return pts, []
 
 
@@ -180,16 +182,16 @@ def align_path(g: G.Grid, blocked, pts, u: dict, detect_grid: G.Grid | None = No
     out, info, cur = [pts[0]], [], pts[0]
     for d in doors:
         if not _passable(g, blocked, d.centre):
-            return _fail(pts, report, f"door centre {d.centre} not passable")
+            return _fail(pts, report, f"door centre {d.centre} not passable", d.centre)
         a = _along(g, blocked, d.centre, d.normal, -1.0, L)
         b = _along(g, blocked, d.centre, d.normal, +1.0, L)
         if a is None or b is None:
-            return _fail(pts, report, f"no approach/exit point for door {d.centre}")
+            return _fail(pts, report, f"no approach/exit point for door {d.centre}", d.centre)
         leg = _leg(g, blocked, clear, cur, a)
         if leg is None:
-            return _fail(pts, report, f"no leg to the approach of door {d.centre}")
+            return _fail(pts, report, f"no leg to the approach of door {d.centre}", d.centre)
         out += leg[1:-1]
-        out.append((a[0], a[1], None, tol, "approach"))
+        out.append((a[0], a[1], None, tol, "approach", {"centre": d.centre, "normal": d.normal, "width": d.width}))
         out.append((d.centre[0], d.centre[1], v, None, "door"))
         info.append({"index": len(out) - 1, "centre": d.centre, "normal": d.normal, "width": d.width})
         out.append((b[0], b[1], v, None, "exit"))

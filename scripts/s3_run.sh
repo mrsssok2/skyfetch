@@ -103,6 +103,13 @@ else
   rc=$?
   grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000
 fi
+# PX4 end state (land detector inputs: explore run 1 never detected a floor landing) + the flight log (ulog)
+PXE="cd /opt/px4/build/px4_sitl_default && for tp in vehicle_land_detected hover_thrust_estimate vehicle_thrust_setpoint \
+     vehicle_torque_setpoint actuator_motors control_allocator_status vehicle_local_position vehicle_attitude \
+     trajectory_setpoint vehicle_control_mode vehicle_status; do echo TOPIC: \$tp; ./bin/px4-listener \$tp -n 1; done"
+dx "$PXE" > "$out/px4_end_state.txt" 2>&1 || true
+dx "mkdir -p $cin/ulog && cp -r /opt/px4/build/px4_sitl_default/rootfs/log/. $cin/ulog/ && chown -R \$(stat -c %u:%g $cin) $cin/ulog" \
+  > "$out/ulog_copy.txt" 2>&1 || true
 # positive control for the contact sensors: a 0.2 m box spawned overlapping the west wall (x -0.1..0) at y 2.0 must
 # produce contact messages; otherwise "0 contacts" in the flight proves nothing
 n0=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)

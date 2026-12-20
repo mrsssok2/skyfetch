@@ -34,6 +34,8 @@ class Flight:
         self.blocked = False
         self.obstacle_ok = lambda xy: True
         self.people, self.ugv = [], None
+        self.gate = None                 # door gate (door_scan.DoorGate) for "approach" / "realign" waypoints
+        self.door_failed = None          # {"centre", "normal", "why"}: a door could not be aligned; we hover
 
     # ---- state ----------------------------------------------------------------------------------------------
     def state(self) -> UavState:
@@ -68,9 +70,12 @@ class Flight:
         """Fly the waypoints (pts[0] = here). A waypoint is (x, y) or (x, y, speed_mps, align_tol_m, tag):
         speed_mps (None = cruise) is the carrot speed on the segment that ENDS at it; align_tol_m (None = no wait):
         once the carrot is there, wait until the drone is within align_tol_m of it (at most door_align_max_s,
-        then event align_timeout) before going on (doors.align_path)."""
+        then event align_timeout) before going on (doors.align_path). Waypoints tagged "approach" / "realign"
+        (6th element = the door) are handed to self.gate; without a gate, an align timeout fails the door: the
+        drone hovers and door_failed is set, it never crosses unaligned (user 2026-12-20)."""
         st = self.state()
         self._align_t0 = None
+        self.door_failed = None
         self.carrot = [st.x, st.y, self.carrot[2] if self.mode in ("follow", "hold", "takeoff", "velocity") else st.z]
         self.path, self.path_z, self.mode, self.blocked = [tuple(p) for p in pts[1:]] or [tuple(pts[0])], z, "follow", False
         self.fixed_yaw = yaw
@@ -137,7 +142,8 @@ class Flight:
         self.carrot = list(d.setpoint)
         return True
 
-    def _aligned(self, t: float, tgt, st: UavState) -> bool:
+    def _aligned(self, t: float, tgt, st: UavState):
+        """True = within the waypoint's align tolerance (or none), False = still waiting, None = timed out."""
         tol = tgt[3] if len(tgt) > 3 else None
         if not tol:
             return True
@@ -149,8 +155,30 @@ class Flight:
         if t - self._align_t0 >= self.align_max_s:
             self.events.append((t, "align_timeout", f"{math.hypot(st.x - tgt[0], st.y - tgt[1]):.3f}"))
             self._align_t0 = None
-            return True
+            return None
         return False
+
+    def _fail_door(self, t: float, tgt, why: str) -> None:
+        door = tgt[5] if len(tgt) > 5 else {"centre": tuple(tgt[:2]), "normal": None}
+        self.door_failed = {"centre": tuple(door["centre"]), "normal": door.get("normal"), "why": why}
+        self.events.append((t, "door_failed", why))
+        self.hold()
+
+    def _door_step(self, t: float, tgt, st: UavState) -> None:
+        if self.gate is None:
+            ok = self._aligned(t, tgt, st)
+            if ok:
+                self.path.pop(0)
+            elif ok is None:
+                self._fail_door(t, tgt, "align timeout (no gate)")
+            return
+        act, val = self.gate.at(t, st, self.path)
+        if act == "go":
+            self.path.pop(0)
+        elif act == "replace":
+            self.path = list(val) + self.path[3:]
+        elif act == "fail":
+            self._fail_door(t, tgt, val)
 
     def tick(self, t: float, dt: float) -> None:
         st = self.state()
@@ -178,8 +206,11 @@ class Flight:
             nz = self.carrot[2] + max(-self.vdn * dt, min(self.vup * dt, dz))
             if d <= step:
                 new = (tgt[0], tgt[1], nz)
-                if self._try_carrot(t, new, st) and len(self.path) > 1 and self._aligned(t, tgt, st):
-                    self.path.pop(0)
+                if self._try_carrot(t, new, st) and len(self.path) > 1:
+                    if len(tgt) > 4 and tgt[4] in ("approach", "realign"):
+                        self._door_step(t, tgt, st)
+                    elif self._aligned(t, tgt, st):
+                        self.path.pop(0)
             else:
                 new = (self.carrot[0] + dx / d * step, self.carrot[1] + dy / d * step, nz)
                 self._try_carrot(t, new, st)

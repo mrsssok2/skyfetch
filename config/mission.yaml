@@ -15,9 +15,18 @@ uav:
   # door crossing (flag door_align_crossing; user 2026-12-20 option b: change the flight, not the world)
   door_narrow_m: 1.4           # a free gap narrower than this along the path is a door
   door_approach_m: 1.2         # approach / exit point this far before / past the door, on its centreline
-  door_align_tol_m: 0.04       # at the approach point, wait until the drone is this close to it ...
-  door_align_max_s: 5.0        # ... but at most this long (then cross anyway, event align_timeout)
-  door_cross_speed_mps: 0.25   # carrot speed from the approach point through the door to the exit point
+  door_align_tol_m: 0.04       # on the MEASURED centreline, wait until the drone is this close to it ...
+  door_align_max_s: 5.0        # ... at most this long; then hover + re-measure once; then the door failed (never crossed unaligned; user 2026-12-20)
+  door_cross_speed_mps: 0.25   # carrot speed from the alignment point through the door to the exit point
+  # door edges from the live lidar scan at the alignment point (user 2026-12-20 decision 2; skyfetch_core/door_scan.py)
+  door_scan_settle_s: 1.0      # hover this long at the alignment point; measure on a scan taken after it
+  door_scan_window_m: 1.2      # use wall returns within this lateral distance of the map's door centre
+  door_scan_face_band_m: 0.04  # a return within this of the fitted wall face is on the face
+  door_scan_min_pts: 5         # an edge is clear only with >= this many wall returns within 0.4 m beside it ...
+  door_scan_edge_tol_m: 0.02   # ... and the edge pinned to +- this (half the spacing of the rays around it)
+  door_scan_max_shift_m: 0.25  # a measured opening farther than this from the map's door is not this door
+  door_min_width_m: 0.80       # a measured opening narrower than this is not a door (wider than door_narrow_m neither)
+  door_closed_radius_m: 0.7    # a failed door is closed for the rest of the mission: keep-out disc on its centre
 camera:
   width: 320
   height: 240
