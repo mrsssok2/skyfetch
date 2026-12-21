@@ -23,7 +23,11 @@ LIMIT_MARGIN = 0.05            # rad inside every joint limit
 VIEW_Q = {"can": [0.0, 2.15, -2.05, -1.2, 0.0], "mini_extinguisher": [0.0, 2.25, -2.2, -1.2, 0.0],
           # S7 readiness (2026-12-21): same search; 373 poses pass, this one has passing neighbours on every axis and
           # max estimate error 1.9 mm (gurdy3's servo_view also passes but with 17 mm)
-          "small_box": [0.0, 1.9, -2.0, -1.2, 0.0]}
+          "small_box": [0.0, 1.9, -2.0, -1.2, 0.0],
+          # mini_cone (2026-12-21, scripts/view_pose_search.py, grasp height 0.065): 21 poses pass, on a diagonal band
+          # (shoulder + elbow together), so no pose has all 6 axis neighbours passing; this one has 2 axis + 2 diagonal
+          # neighbours passing, max estimate error 2.7 mm
+          "mini_cone": [0.0, 2.15, -2.2, -1.2, 0.0]}
 
 
 def view_q(cls: str) -> list:

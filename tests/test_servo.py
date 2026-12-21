@@ -10,7 +10,7 @@ from skyfetch_core import grasp_topdown as T
 from skyfetch_core import servo as S
 from skyfetch_core import wrist_sim as WS
 
-SPEC = {"can": (0.033, 0.12), "mini_extinguisher": (0.025, 0.15), "small_box": ("box", 0.05)}
+SPEC = {"can": (0.033, 0.12), "mini_extinguisher": (0.025, 0.15), "small_box": ("box", 0.05), "mini_cone": ("cone", 0.10)}
 
 
 class FakeRig:
@@ -35,9 +35,14 @@ class FakeRig:
         r, h = SPEC[self.cls]
         Tm = T.A.T_base_wrist_optical(self.a, self.q)
         xy = self.obj - self.base
-        ob = {"box": (xy[0] - h / 2, xy[0] + h / 2, xy[1] - h / 2, xy[1] + h / 2, self.gz, self.gz + h)} if r == "box" \
-            else {"cyl": (xy[0], xy[1], r, h)}
-        dep = WS.render(Tm, [ob], self.gz, noise=0.002, rng=self.rng)
+        if r == "cone":                                   # Gazebo collision model: plate + 3 stacked cylinders
+            obs = [{"box": (xy[0] - 0.04, xy[0] + 0.04, xy[1] - 0.04, xy[1] + 0.04, self.gz, self.gz + 0.008)},
+                   {"cyl": (xy[0], xy[1], 0.030, 0.039)}, {"cyl": (xy[0], xy[1], 0.0205, 0.070)},
+                   {"cyl": (xy[0], xy[1], 0.0108, 0.100)}]
+        else:
+            obs = [{"box": (xy[0] - h / 2, xy[0] + h / 2, xy[1] - h / 2, xy[1] + h / 2, self.gz, self.gz + h)} if r == "box"
+                   else {"cyl": (xy[0], xy[1], r, h)}]
+        dep = WS.render(Tm, obs, self.gz, noise=0.002, rng=self.rng)
         return dep, WS.intrinsics(), Tm
 
     def step(self, dx, dy):
@@ -46,7 +51,7 @@ class FakeRig:
         self.steps.append((dx, dy))
 
 
-@pytest.mark.parametrize("cls", ["can", "mini_extinguisher", "small_box"])
+@pytest.mark.parametrize("cls", ["can", "mini_extinguisher", "small_box", "mini_cone"])
 @pytest.mark.parametrize("d", [0.0, 0.02, 0.07])
 def test_servo_brings_the_object_into_the_zone_from_the_drones_errors(cls, d):
     z = np.array(T.zone(cls))

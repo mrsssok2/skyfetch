@@ -1,0 +1,7 @@
+# S7 readiness: mini_cone S5b-style grasp check (position CHOSEN BY THE USER, 2026-12-21): the object ALONE in the world.
+suite: s5c_mini_cone_v1
+world: skyfetch_lab
+objects:
+  - {class: mini_cone, color: lime, x: 6.8, y: 5.0, yaw_deg: 0}
+tries_per_mode: 5
+modes: [B_offset, C_offset]

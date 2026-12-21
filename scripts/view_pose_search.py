@@ -84,6 +84,16 @@ def main():
             score = max([r] + [grid[n] for n in nb])
             if best is None or score < best[1]:
                 best = ((s_, e_, w_), score, r)
+    if best is None and grid:                                  # no pose with every neighbour passing: most passing
+        def nbs(k):
+            s_, e_, w_ = k
+            return [(round(s_ + d, 3), e_, w_) for d in (-0.05, 0.05)] + [(s_, round(e_ + d, 3), w_) for d in (-0.05, 0.05)] \
+                + [(s_, e_, round(w_ + d, 3)) for d in (-0.1, 0.1)]
+        k = max(grid, key=lambda k: (sum(n in grid for n in nbs(k)), -grid[k]))
+        best = (k, grid[k], grid[k])
+        print("no pose with all 6 neighbours passing; most:", sum(n in grid for n in nbs(k)), file=sys.stderr)
+    print(json.dumps({"class": cls, "all_passing": {f"{k[0]},{k[1]},{k[2]}": round(v, 4) for k, v in grid.items()}}),
+          file=sys.stderr)
     print(json.dumps({"class": cls, "passing": len(grid), "best": None if best is None else
                       {"q": [0.0, best[0][0], best[0][1], best[0][2], 0.0], "max_err_m": round(best[2], 4),
                        "max_err_with_neighbours_m": round(best[1], 4)}}))
