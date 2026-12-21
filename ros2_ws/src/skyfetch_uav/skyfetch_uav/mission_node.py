@@ -81,7 +81,7 @@ class MissionNode(Node):
         self.watch = None
         self.gt_yaw = None
         if tc:
-            obj = {"class": tc, "color": self.get_parameter("target_color").value,
+            obj = {"class": tc, "color": _colour(self.get_parameter("target_color").value),
                    "x": float(self.get_parameter("target_x").value), "y": float(self.get_parameter("target_y").value)}
             th = float(self.get_parameter("target_h").value)
             th = geocam.POINT_H.get(tc, 0.25) if th < 0 else th
@@ -297,7 +297,7 @@ class MissionNode(Node):
                 return                                   # wait for the first map + ground truth
             self.t_start = t
             ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
-                                     "color": self.get_parameter("ask_color").value})
+                                     "color": _colour(self.get_parameter("ask_color").value)})
             self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
         self.mission.tick(t, self.dt, [], self.ugv_xy)
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
@@ -431,6 +431,12 @@ class MissionNode(Node):
             "why", "result", "search", "target", "stream_guard", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
             "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "min_wall_gap_by_kind", "px4_vs_gt_max_m", "rooms",
             "contact_msgs_total")}))
+
+
+def _colour(v):
+    """Scenario colour parameter -> colour or None (any colour / large object): an empty ROS parameter value cannot
+    be passed on the command line (S5c d4: rcl refused '-p ask_color:='), so null is passed as 'none'."""
+    return None if v in ("", "none", "None", None) else v
 
 
 def main():

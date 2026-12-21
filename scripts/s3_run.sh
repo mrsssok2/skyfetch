@@ -82,9 +82,9 @@ for o in objs:
     m = "chair_brown" if o["class"] == "chair" else f"small_{o['class']}_{o['color']}"
     print(f"obj_{o['class']}_{o['color'] or 'none'}\t/home/ubuntu/skyfetch/sim/models/objects/{m}/model.sdf\t{o['x']}\t{o['y']}\t{o.get('yaw_deg', 0) * 3.141592653589793 / 180}")
 a, t = sc["ask"], sc.get("target")
-args = f"-p ask_class:={a['class']} -p ask_color:={a.get('color') or ''}"
+args = f"-p ask_class:={a['class']} -p ask_color:={a.get('color') or 'none'}"   # null -> 'none' (rcl refuses an empty value)
 if t:
-    args += f" -p target_class:={t['class']} -p target_color:={t['color']} -p target_x:={t['x']} -p target_y:={t['y']}"
+    args += f" -p target_class:={t['class']} -p target_color:={t['color'] or 'none'} -p target_x:={t['x']} -p target_y:={t['y']}"
 print("ARGS\t" + args)
 PY
   cp "$SCENARIO" "$out/scenario.yaml"

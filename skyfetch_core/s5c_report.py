@@ -56,10 +56,16 @@ def drone_phases(d: dict) -> list:
 def report(run: str) -> dict:
     sc = yaml.safe_load(open(os.path.join(run, "scenario.yaml")))["scenarios"][0]
     dd, hd = os.path.join(run, "drone"), os.path.join(run, "hexapod")
+    if not os.path.exists(os.path.join(dd, "explore.json")):
+        return {"id": sc["id"], "expect": sc["expect"], "reported": None, "pass": False,
+                "reasons": ["no drone-phase result (see drone/run.log)"], "false_claim": False}
     d = json.load(open(os.path.join(dd, "explore.json")))
     h = json.load(open(os.path.join(hd, "hexapod.json"))) if os.path.exists(os.path.join(hd, "hexapod.json")) else None
     rr = os.path.join(dd, "run_report.json")
-    rr = json.load(open(rr)) if os.path.exists(rr) else {}
+    try:
+        rr = json.load(open(rr))
+    except (OSError, ValueError):
+        rr = {}
     chain = (h or {}).get("chain") or {}
     reported = ("FETCHED" if chain.get("result") == "DELIVERED" else chain.get("result")) if h else d.get("result")
     start = _poses(os.path.join(dd, "object_poses.txt"))

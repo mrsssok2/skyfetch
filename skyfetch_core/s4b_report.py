@@ -95,8 +95,11 @@ def run_report(out_dir: str) -> dict:
             rep["chair_clearance"] = chair_clearance(d["trace"], (o["x"], o["y"]))
     gp = os.path.join(out_dir, "setpoint_gaps.json")
     if os.path.exists(gp):
-        g = json.loads(open(gp).read().strip().splitlines()[-1])
-        rep["setpoint_gap_in_offboard"] = {k: g[k].get("in_offboard") for k in ("offboard_control_mode", "trajectory_setpoint")}
+        try:
+            g = json.loads(open(gp).read().strip().splitlines()[-1])
+            rep["setpoint_gap_in_offboard"] = {k: g[k].get("in_offboard") for k in ("offboard_control_mode", "trajectory_setpoint")}
+        except (ValueError, KeyError, IndexError):
+            rep["setpoint_gap_in_offboard"] = None          # no offboard stream in the log (e.g. REFUSED: never armed)
     return rep
 
 
