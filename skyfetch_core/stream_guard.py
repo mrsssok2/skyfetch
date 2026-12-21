@@ -6,7 +6,8 @@ without setpoints. StreamGuard wraps the PX4 interface given to Flight: it forwa
 control cycle (the heartbeat and, if that cycle had one, the trajectory setpoint) and a small thread re-sends exactly
 that cycle every `period` while the control thread has been silent for more than `stale`.
 
-Safety: it only REPEATS what the mission last commanded (holding the carrot), never invents a setpoint; a landing cycle
+Safety: it only REPEATS position setpoints (holding the carrot); a VELOCITY is never repeated: a cycle that carried one
+is repeated with zero velocity (with its position if it had one, else a pure zero-velocity hold; user 2026-12-21); a landing cycle
 (heartbeat only, INC-2026-12-20-09) stays heartbeat only; and after `max_hold` s of silence it stops, so a real hang of
 the control thread still reaches PX4's offboard-loss failsafe (LAND) about max_hold + COM_OF_LOSS_T later.
 """
@@ -45,7 +46,10 @@ class StreamGuard:
     def trajectory_setpoint(self, t, **kw):
         with self._lock:
             self._last_main = time.monotonic()
-            self._sp = (t, dict(kw))
+            rep = dict(kw)
+            if rep.get("velocity") is not None:            # never repeat a (stale) velocity: hold instead
+                rep["velocity"] = (0.0, 0.0, 0.0)
+            self._sp = (t, rep)
             return self._px4.trajectory_setpoint(t, **kw)
 
     def __getattr__(self, name):
