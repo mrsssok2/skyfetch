@@ -58,18 +58,59 @@ def best_roll(cls: str, xy_body, obj_yaw_base: float | None, step_deg: float = 0
     return best
 
 
+# ---- robot's own parts (INC-2026-12-21-12) --------------------------------------------------------------------------
+# In Gazebo the gripper finger (every wrist frame, bottom corners) and, in aimed re-views, a hexapod leg lie 8.0-9.5 cm
+# from the toolbox at 0.086-0.125 m height: inside gurdy3's object radius (9.5 cm) and handle layer (>= 0.08 m), so they
+# touched the image border ('partial') and pulled the principal axis (2.8-31 deg). Raised points that cannot be on the
+# toolbox are blanked before the estimate: at handle height farther than HANDLE_R from the measured object (handle
+# half-diagonal 4.1 cm), any raised point farther than BODY_R (body half-diagonal 6.5 cm).
+HANDLE_R = 0.06
+BODY_R = 0.075
+RAISED_MIN = 0.01
+
+
+def robot_part_mask(depth, K, T_base_opt, xy_hint) -> np.ndarray:
+    """bool image: pixels to blank (raised, too far from the object to be part of it). Floor = gurdy3 floor fit."""
+    from gurdy_core import low_obstacles as LO
+    d = np.asarray(depth, float)
+    H, W = d.shape
+    mask = np.zeros((H, W), bool)
+    if xy_hint is None:
+        return mask
+    fx, fy, cx, cy = K
+    u, v = np.meshgrid(np.arange(W), np.arange(H))
+    ok = np.isfinite(d) & (d > 0)
+    p = np.stack([(u[ok] - cx) / fx * d[ok], (v[ok] - cy) / fy * d[ok], d[ok]], -1)
+    pts = LO.apply_T(np.asarray(T_base_opt), p)
+    prm = WY.YawParams()
+    n, dd, fitted, _ = LO.fit_floor(pts[::4], LO.LowObstacleParams(stride=prm.stride, min_range=prm.near,
+                                                                   max_range=prm.far, floor_band=0.08))
+    if not fitted:
+        return mask
+    Tf = WY._floor_T(n, dd)
+    f = LO.apply_T(Tf, pts)
+    c = LO.apply_T(Tf, np.array([[xy_hint[0], xy_hint[1], 0.0]]))[0, :2]
+    r = np.hypot(f[:, 0] - c[0], f[:, 1] - c[1])
+    bad = ((f[:, 2] >= WY.HANDLE_MIN_H - 0.01) & (r > HANDLE_R)) | ((f[:, 2] >= RAISED_MIN) & (r > BODY_R))
+    mask[ok] = bad
+    return mask
+
+
 def decide(depth, K, T_base_opt, cls: str, xy_hint=None) -> dict:
-    """-> {"ok", "roll" (None when refused), "yaw_est" (gurdy3 YawEstimate dict), "why"}."""
+    """-> {"ok", "roll" (None when refused), "yaw_est" (gurdy3 YawEstimate dict), "why", "masked_px"}."""
     if cls in WY.SYMMETRIC:
         return {"ok": True, "roll": 0.0, "yaw_est": {"method": "symmetric"}, "why": ""}
     if depth is None:
         return {"ok": False, "roll": None, "yaw_est": None, "why": "no wrist frame"}
-    est = WY.estimate_yaw(np.asarray(depth), K, np.asarray(T_base_opt), cls, xy_hint=xy_hint)
+    depth = np.array(depth, dtype=float)
+    m = robot_part_mask(depth, K, T_base_opt, xy_hint)
+    depth[m] = np.nan
+    est = WY.estimate_yaw(depth, K, np.asarray(T_base_opt), cls, xy_hint=xy_hint)
     d = est.to_dict()
     if est.yaw is None or est.confidence < MIN_CONF:
-        return {"ok": False, "roll": None, "yaw_est": d,
+        return {"ok": False, "roll": None, "yaw_est": d, "masked_px": int(m.sum()),
                 "why": f"yaw not known well enough ({est.method}, confidence {est.confidence:.2f} < {MIN_CONF}: {est.reason})"}
-    return {"ok": True, "roll": best_roll(cls, xy_hint, est.yaw), "yaw_est": d, "why": ""}
+    return {"ok": True, "roll": best_roll(cls, xy_hint, est.yaw), "yaw_est": d, "why": "", "masked_px": int(m.sum())}
 
 
 # ---- re-view before refusing (user 2026-12-21, decision 1) ----------------------------------------------------------
