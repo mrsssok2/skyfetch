@@ -10,5 +10,6 @@ objects:                     # S4a rig: all of them
   - {class: mini_cone, color: lime, x: 6.8, y: 5.0, yaw_deg: 0}
   - {class: mini_toolbox, color: red, x: 2.8, y: 5.2, yaw_deg: 0}
   - {class: chair, color: null, x: 3.2, y: 4.9, yaw_deg: 0}     # large distractor
-s4b_ask: {class: small_box, color: purple}                        # S4b mission: the others stay as distractors
+s4b_ask: {class: small_box, color: purple}                        # S4b mission: target + 4 distractors (user 2026-12-21:
+s4b_drop: [mini_extinguisher/red]                                 #   the red mini_extinguisher is NOT in the S4b world, brief max 4)
 grasp_test: [can/yellow, mini_extinguisher/red]                    # Part B
