@@ -12,3 +12,4 @@ yolo_detector: false  # S4: detections from the real RGB-D camera + det_v32_s (o
 low_obstacle_layer: false  # depth-camera points between the floor and the lidar plane (RANSAC floor, lean-corrected) are occupied cells in the planning map (chair 0.925 m, boxes, barrels); off = lidar map only
 ugv_topdown_grasp: false  # S5a: the hexapod arm grasps top-down with analytic IK + direct joint goals and a contact grip (no MoveIt, no servo); off = the mock fetch only
 ugv_visual_servo: false  # S5b: before the top-down grasp the hexapod re-locates the object with its wrist RGB-D camera (gurdy3 visual_servo, our zones / view poses) and steps its body; off = grasp at the given estimate (S5a)
+ugv_fetch_chain: false  # S5c: after the drone phase (FOUND, landed + disarmed) the hexapod phase runs: teleport-walk on the drone's map to the estimate, wrist servo, top-down grasp, carry home, put down (design.md §12.18); off = drone-only result (FOUND)

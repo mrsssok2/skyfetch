@@ -40,8 +40,16 @@ def load():
     return _CACHE["a"], _CACHE["robot"]
 
 
+# Grasp-centre heights that differ from the gurdy3 rule (S7 readiness, user 2026-12-21). small_box: the rule gives 3.0 cm,
+# where the finger tips sit 4 mm above the floor, under the arm model's 5 mm collision margin (unchanged), so no top-down
+# zone exists; at 3.5 cm the tips clear the floor by 9 mm and the pads still cover the box from 0.9 to 5 cm.
+GRASP_H = {"small_box": 0.035}
+
+
 def grasp_h(cls: str) -> float:
     """Grasp centre height above the floor for a top grasp (gurdy3 grasp_point 'top': 2 cm down the sides)."""
+    if cls in GRASP_H:
+        return GRASP_H[cls]
     o = A.PICKABLE[cls]
     h = o.get("height") or o["size"][2]
     return h - 0.02 if h > 0.04 else h / 2

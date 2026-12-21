@@ -10,7 +10,7 @@ from skyfetch_core import grasp_topdown as T
 from skyfetch_core import servo as S
 from skyfetch_core import wrist_sim as WS
 
-SPEC = {"can": (0.033, 0.12), "mini_extinguisher": (0.025, 0.15)}
+SPEC = {"can": (0.033, 0.12), "mini_extinguisher": (0.025, 0.15), "small_box": ("box", 0.05)}
 
 
 class FakeRig:
@@ -35,7 +35,9 @@ class FakeRig:
         r, h = SPEC[self.cls]
         Tm = T.A.T_base_wrist_optical(self.a, self.q)
         xy = self.obj - self.base
-        dep = WS.render(Tm, [{"cyl": (xy[0], xy[1], r, h)}], self.gz, noise=0.002, rng=self.rng)
+        ob = {"box": (xy[0] - h / 2, xy[0] + h / 2, xy[1] - h / 2, xy[1] + h / 2, self.gz, self.gz + h)} if r == "box" \
+            else {"cyl": (xy[0], xy[1], r, h)}
+        dep = WS.render(Tm, [ob], self.gz, noise=0.002, rng=self.rng)
         return dep, WS.intrinsics(), Tm
 
     def step(self, dx, dy):
@@ -44,7 +46,7 @@ class FakeRig:
         self.steps.append((dx, dy))
 
 
-@pytest.mark.parametrize("cls", ["can", "mini_extinguisher"])
+@pytest.mark.parametrize("cls", ["can", "mini_extinguisher", "small_box"])
 @pytest.mark.parametrize("d", [0.0, 0.02, 0.07])
 def test_servo_brings_the_object_into_the_zone_from_the_drones_errors(cls, d):
     z = np.array(T.zone(cls))
@@ -81,3 +83,15 @@ def test_flag_default_off_and_the_gurdy3_copy_is_not_modified():
                                 capture_output=True, text=True).stdout
         if theirs:                                               # gurdy3 present on this machine: byte-identical copy
             assert ours == theirs, f
+
+
+def test_small_box_grasp_height_keeps_the_floor_margin():
+    """small_box: the gurdy3 rule (3.0 cm) leaves the finger tips 4 mm above the floor (< the 5 mm margin, unchanged):
+    no zone. At 3.5 cm a zone exists and every waypoint keeps the unchanged margin."""
+    a, robot = T.load()
+    assert T.grasp_h("small_box") == 0.035
+    p = T.plan("small_box", T.zone("small_box"))
+    assert p["ok"]
+    gz = T.A.ground_z(robot)
+    for q in p["waypoints"]:
+        assert T.A.collision_free(a, np.array(q), robot, gz, margin=0.005, opening=p["opening"])

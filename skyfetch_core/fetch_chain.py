@@ -1,0 +1,269 @@
+"""S5c full fetch chain, hexapod phase (flag ugv_fetch_chain; user-approved plan 2026-12-21, design.md §12.18).
+
+Phase split (the procedure the held-out mission runs use): the drone phase (4 ms) ends landed + disarmed and writes a
+HANDOFF (its result, its target ESTIMATE, its saved map, the low objects its depth camera recorded, its own pose); the
+hexapod phase (1 ms) gets only that handoff. Here: the ROS-free sequence the hexapod runs on a PORT (the Gazebo runner
+scripts/s5c_hexapod.py or the mock skyfetch_mock/chain.py):
+
+  gate (drone landed + disarmed, else never move) -> standoff pose (object in the grasp zone) -> route on the drone's
+  map -> teleport-walk out -> wrist servo -> top-down grasp -> verify (fingers) -> carry home in small teleport steps,
+  arm in the lift pose -> put down at home -> open -> fold -> back off.
+
+Decisions use only the handoff and the robot's own sensors (pose, fingers, wrist camera). port.measure() is the ground
+truth object pose in the base frame, used ONLY to report slip, never to decide.
+"""
+from __future__ import annotations
+
+import math
+import time
+
+from skyfetch_core import grasp_topdown as T
+from skyfetch_core import grid as G
+from skyfetch_core import world_spec as W
+from skyfetch_core.planner import nearest_passable, path_length
+
+FOUND, FETCHED = "FOUND", "FETCHED"
+GRIP_CLOSE, GRIP_OPEN = -3.0, 2.0
+
+
+def grid_from(d: dict) -> G.Grid:
+    g = G.Grid(d["w"], d["h"], d["res"], tuple(d["origin"]))
+    g.cells = list(d["cells"])
+    return g
+
+
+def make_handoff(drone: dict, ask: dict) -> dict:
+    """Handoff from the drone phase's result (mission_node explore.json or the mock). Only what the robots know."""
+    t = drone.get("target") or {}
+    return {"result": drone["result"], "ask": {"class": ask["class"], "color": ask.get("color")},
+            "estimate": t.get("estimate_xy"), "map": drone["map"], "low_cells": drone.get("low_cells") or [],
+            "drone": {"xy": drone["drone_xy"], "landed": bool(drone["landed"]), "armed": bool(drone["armed"])}}
+
+
+def may_move(h: dict) -> tuple[bool, str]:
+    """uav_ugv rule (safety.yaml uav_ugv.min_horizontal_m while airborne): the hexapod moves only after the drone
+    has landed and disarmed."""
+    d = h["drone"]
+    if not d["landed"] or d["armed"]:
+        return False, "drone not landed + disarmed"
+    return True, ""
+
+
+def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None) -> list[bool]:
+    c, u = cfg["fetch_chain"], cfg["ugv"]
+    discs = [(h["drone"]["xy"][0], h["drone"]["xy"][1], c["drone_keepout_m"])]
+    for x, y, *_ in h["low_cells"]:
+        if exclude_xy is not None and math.hypot(x - exclude_xy[0], y - exclude_xy[1]) <= c["target_exclude_m"]:
+            continue
+        discs.append((x, y, c["low_keepout_m"]))
+    return G.blocked_mask(g, u["clearance_m"], unknown_blocked=False, discs=discs)
+
+
+def _route(g, blocked, start, goal):
+    b = list(blocked)
+    s = g.to_cell(*start)
+    if not g.inside(*s):
+        return None
+    b[s[1] * g.w + s[0]] = False
+    gc = g.to_cell(*goal)
+    if not g.inside(*gc) or b[gc[1] * g.w + gc[0]]:
+        return None
+    cells = G.astar(g, b, s, gc)
+    if cells is None:
+        return None
+    pts = [tuple(p) for p in G.smooth(g, b, cells, start)]
+    pts = pts[:-1] if len(pts) > 1 else pts
+    return pts + [tuple(goal)]                              # the exact goal (inside the goal cell)
+
+
+def standoff(g, blocked, start, est, cls, n_yaw: int = 24):
+    """Base pose (x, y, yaw) putting the ESTIMATE at the class's grasp zone, reachable on the map; shortest route."""
+    z = T.zone(cls)
+    best = None
+    for k in range(n_yaw):
+        yaw = -math.pi + 2 * math.pi * k / n_yaw
+        x, y, _ = T.base_pose_for(est, z, yaw)
+        pts = _route(g, blocked, start, (x, y))
+        if pts is None:
+            continue
+        L = path_length(pts)
+        if best is None or L < best[1]:
+            best = ((x, y, yaw), L, pts)
+    return best
+
+
+def putdown_pose(g, blocked, start, aim_xy, yaw_now, n_yaw: int = 24):
+    """Base pose putting the HELD object (at aim_xy in the base frame) on the home centre; the current yaw first."""
+    yaws = [yaw_now] + [yaw_now + 2 * math.pi * k / n_yaw * s for k in range(1, n_yaw // 2 + 1) for s in (1, -1)]
+    for yaw in yaws:
+        x, y, _ = T.base_pose_for(W.HOME, aim_xy, yaw)
+        pts = _route(g, blocked, start, (x, y))
+        if pts is not None:
+            return (x, y, _wrap(yaw)), pts
+    return None, None
+
+
+def _wrap(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def steps(pts, step_m: float):
+    """Points every <= step_m along the polyline (the first point excluded, the last included)."""
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        d = math.hypot(b[0] - a[0], b[1] - a[1])
+        n = max(1, math.ceil(d / step_m - 1e-9))
+        out += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(1, n + 1)]
+    return out
+
+
+def yaw_steps(y0: float, y1: float, step: float):
+    d = _wrap(y1 - y0)
+    n = max(1, math.ceil(abs(d) / step - 1e-9)) if abs(d) > 1e-9 else 0
+    return [_wrap(y0 + d * k / n) for k in range(1, n + 1)]
+
+
+class Chain:
+    """One hexapod phase on a port. run(handoff) -> record (result, phases with sim + wall times, slip, routes)."""
+
+    def __init__(self, port, cfg: dict, safety_cfg: dict | None = None):
+        self.p, self.cfg = port, cfg
+        self.c, self.u = cfg["fetch_chain"], cfg["ugv"]
+        self.rec = {"phases": [], "events": [], "slip": [], "routes": {}}
+        self._ph = None
+
+    # ---- bookkeeping --------------------------------------------------------------------------------------------
+    def _phase(self, name):
+        now, w = self.p.now(), time.time()
+        if self._ph is not None:
+            n, t0, w0 = self._ph
+            self.rec["phases"].append({"phase": n, "sim_s": round(now - t0, 2), "wall_s": round(w - w0, 2)})
+        self._ph = (name, now, w) if name else None
+
+    def _ev(self, kind, detail=""):
+        self.rec["events"].append((round(self.p.now(), 2), kind, detail))
+
+    def _finish(self, result, why=""):
+        self._phase(None)
+        self.rec["result"], self.rec["why"] = result, why
+        return self.rec
+
+    # ---- motion -------------------------------------------------------------------------------------------------
+    def _walk(self, pts, yaw, step_m, speed, holding=False):
+        dt = step_m / speed
+        for x, y in steps(pts, step_m):
+            self.p.teleport(x, y, yaw)
+            self.p.wait(dt)
+            if holding and not self._held():
+                return False
+        return True
+
+    def _turn(self, yaw_to, holding=False):
+        x, y, yaw = self.p.pose()
+        dt = self.c["yaw_step_rad"] * 0.26 / (self.u["carry_speed_mps"] if holding else self.u["speed_mps"])
+        for yy in yaw_steps(yaw, yaw_to, self.c["yaw_step_rad"]):
+            self.p.teleport(x, y, yy)
+            self.p.wait(dt)
+            if holding and not self._held():
+                return False
+        return True
+
+    def _held(self) -> bool:
+        m = self.p.measure()                         # REPORT ONLY
+        if m is not None and self._m0 is not None:
+            self.rec["slip"].append(round(math.dist(m, self._m0), 4))
+        ok = T.fingers_apart(self.p.fingers(), self.cls)
+        if not ok:
+            self._ev("drop_detected", "fingers closed")
+        return ok
+
+    # ---- the sequence -------------------------------------------------------------------------------------------
+    def run(self, h: dict) -> dict:
+        self.rec["drone_result"] = h["result"]
+        if h["result"] != FOUND:
+            self._ev("no_fetch", f"drone {h['result']}")
+            return self._finish(h["result"], "the drone phase did not report FOUND: the hexapod does not move")
+        ok, why = may_move(h)
+        if not ok:
+            self._ev("uav_ugv_wait", why)
+            return self._finish("FAILED_UAV_NOT_LANDED", why)
+        self.cls = h["ask"]["class"]
+        est = tuple(h["estimate"])
+        g = grid_from(h["map"])
+        blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est)
+        x0, y0, yaw0 = self.p.pose()
+        self._phase("nav_out")
+        so = standoff(g, blocked, (x0, y0), est, self.cls)
+        if so is None:
+            return self._finish("FAILED_NO_PATH", "no reachable standoff pose on the drone's map")
+        (sx, sy, syaw), L, pts = so
+        self.rec["routes"]["out"] = {"pts": [[round(a, 3), round(b, 3)] for a, b in pts], "length_m": round(L, 3),
+                                     "standoff": [round(sx, 3), round(sy, 3), round(syaw, 3)]}
+        self._turn(syaw)
+        self._walk(pts, syaw, self.c["step_out_m"], self.u["speed_mps"])
+        self._m0 = None
+        aim = T.zone(self.cls)
+        for k in range(self.u["max_grasp_tries"]):
+            self._phase("servo")
+            s = self.p.servo(self.cls, aim)
+            self.rec.setdefault("servo", []).append({k2: s.get(k2) for k2 in ("ok", "code", "steps", "xy")})
+            if not s["ok"]:
+                self._ev("servo_failed", s.get("code", ""))
+                return self._finish("FAILED_SERVO", s.get("code", ""))
+            aim = tuple(s["xy"])
+            self._phase("grasp")
+            pl = T.plan(self.cls, aim)
+            if not pl["ok"]:
+                return self._finish("FAILED_NO_GRASP_PLAN", pl["reason"])
+            if self._grasp(pl):
+                break
+            self._ev("grasp_retry", str(k + 1))
+        else:
+            return self._finish("FAILED_GRASP", f"{self.u['max_grasp_tries']} tries")
+        self._m0 = self.p.measure()
+        self._phase("carry")
+        x, y, yaw = self.p.pose()
+        blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y))
+        pose, pts = putdown_pose(g, blocked_c, (x, y), aim, yaw)
+        if pose is None:
+            return self._finish("FAILED_NO_PATH_HOME", "no route home on the drone's map")
+        self.rec["routes"]["carry"] = {"pts": [[round(a, 3), round(b, 3)] for a, b in pts],
+                                       "length_m": round(path_length(pts), 3), "putdown_base": [round(v, 3) for v in pose]}
+        if abs(_wrap(pose[2] - yaw)) > 1e-6 and not self._turn(pose[2], holding=True):
+            return self._finish("FAILED_DROPPED", "dropped while turning")
+        if not self._walk(pts, pose[2], self.c["step_carry_m"], self.u["carry_speed_mps"], holding=True):
+            return self._finish("FAILED_DROPPED", "dropped while carrying")
+        self._phase("put_down")
+        self._put_down(pl)
+        x, y, yaw = self.p.pose()
+        bx, by = x + math.cos(yaw) * self.c["backoff_m"], y + math.sin(yaw) * self.c["backoff_m"]   # away: the object is behind
+        self._walk([(x, y), (bx, by)], yaw, self.c["step_out_m"], self.u["speed_mps"])
+        return self._finish("DELIVERED")
+
+    def _grasp(self, pl) -> bool:
+        wps, ig = pl["waypoints"], pl["i_grasp"]
+        self.p.gripper(GRIP_OPEN)
+        self.p.arm([wps[0]], 2.0)
+        self.p.arm(wps[1:ig + 1], 0.4)
+        self.p.gripper(GRIP_CLOSE)
+        self.p.wait(1.0)
+        self.p.arm(wps[ig + 1:], 0.4)
+        self.p.wait(1.0)
+        if T.fingers_apart(self.p.fingers(), self.cls):
+            self._ev("grasped", "fingers apart")
+            return True
+        self.p.gripper(GRIP_OPEN)
+        self.p.wait(0.5)
+        self.p.arm([wps[0]], 1.0)
+        return False
+
+    def _put_down(self, pl):
+        wps, ig = pl["waypoints"], pl["i_grasp"]
+        self.p.arm(list(reversed(wps[ig:-1])), 0.4)             # back down to the grasp pose (object on the floor)
+        self.p.wait(0.5)
+        self.p.gripper(GRIP_OPEN)
+        self.p.wait(1.0)
+        self.p.arm(list(reversed(wps[:ig])), 0.4)               # straight up to the pre-grasp
+        a, _ = T.load()
+        self.p.arm([a.poses["folded"]], 2.0)
+        self._ev("put_down", "")
