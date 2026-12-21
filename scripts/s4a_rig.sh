@@ -63,7 +63,7 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/m
      /uav/camera/image@sensor_msgs/msg/Image[gz.msgs.Image /uav/camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
 set +e
-dx "cd /home/ubuntu/skyfetch && PYTHONPATH=/home/ubuntu/skyfetch timeout 1800 python3 scripts/s4a_rig.py $cin" \
+dx "cd /home/ubuntu/skyfetch && PYTHONPATH=/home/ubuntu/skyfetch:\$PYTHONPATH timeout 1800 python3 scripts/s4a_rig.py $cin" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e
