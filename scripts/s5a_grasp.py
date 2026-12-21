@@ -213,19 +213,32 @@ def carry(node, name, base_z, step, dist=1.0, direction=(-1.0, 0.0), turn=0.5, y
             "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1), "rows": rows}
 
 
-def wrist_yaw_with_review(node, base_z, cls, aim):
+def wrist_yaw_with_review(node, base_z, cls, aim, save=None):
     """Toolbox handle yaw (flag ugv_wrist_yaw): read at the servo view; partial / unsure -> move the arm to the pose
-    aimed at the measured object (toolbox_yaw.review_q) and read again; still partial -> refuse (user 2026-12-21)."""
+    aimed at the measured object (toolbox_yaw.review_q) and read again; still partial -> refuse (user 2026-12-21).
+    save = path prefix: each yaw frame saved (<prefix>_<view>_{depth,T,q}.npy) + the review arm result."""
+    import numpy as np
     from skyfetch_core import toolbox_yaw as TY
+    info = {}
+
+    def keep(view, fr):
+        if save and fr is not None:
+            d, K, Tm = fr
+            np.save(f"{save}_{view}_depth.npy", d)
+            np.save(f"{save}_{view}_T.npy", Tm)
+            np.save(f"{save}_{view}_q.npy", np.array(node.q_arm()))
+        return fr
 
     def review():
         q = TY.review_q(cls, aim)
         if q is None:
             return None
-        node.arm([q], 2.0)
+        info["review_arm"] = node.arm([q], 2.0)
         node.spin_for(1.0)
-        return ServoRig(node, base_z).wrist_view()
-    dec = TY.decide_with_review(lambda: ServoRig(node, base_z).wrist_view(), review, cls, aim)
+        info["review_q_meas"] = [round(float(v), 4) for v in node.q_arm()]
+        return keep("review", ServoRig(node, base_z).wrist_view())
+    dec = TY.decide_with_review(lambda: keep("first", ServoRig(node, base_z).wrist_view()), review, cls, aim)
+    dec.update(info)
     dec["review_q"] = TY.review_q(cls, aim) if dec.get("views") == 2 else None
     return dec
 
@@ -368,7 +381,7 @@ def walk_probe(node, name, base_z, out, tag, wps, ig, dist=1.0, direction=(-1.0,
     return res
 
 
-def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=None, walk_out=None):
+def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=None, walk_out=None, out_dir=None):
     a, robot = T.load()
     off = MODE_OFFSETS[mode][k % 5]
     rec = {"class": obj["class"], "mode": mode, "try": k, "offset": [round(v, 4) for v in off]}
@@ -423,7 +436,8 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=N
     roll = 0.0
     if os.environ.get("UGV_WRIST_YAW") == "true" and obj["class"] == "mini_toolbox":   # flag ugv_wrist_yaw
         from skyfetch_core import toolbox_yaw as TY
-        dec = wrist_yaw_with_review(node, base_z, obj["class"], aim)
+        dec = wrist_yaw_with_review(node, base_z, obj["class"], aim,
+                                    save=os.path.join(out_dir, f"{obj['class']}_{mode}{k}_yaw") if out_dir else None)
         rec["wrist_yaw"] = {k2: v for k2, v in dec.items()}
         rp2, op2 = model_pose("gurdy"), model_pose(name)
         if rp2 and op2 and dec.get("yaw_est") and dec["yaw_est"].get("yaw") is not None:
@@ -511,7 +525,8 @@ def main():
             for mode in modes:
                 for k in range(len(probe) if probe else n):
                     rec, stop = one_try(node, sampler, obj, name, mode, k, base_z, servo=servo,
-                                        carry_step=probe[k] if probe else None, walk_out=out if walk else None)
+                                        carry_step=probe[k] if probe else None, walk_out=out if walk else None,
+                                        out_dir=out)
                     rec["servo_on"] = servo
                     rows.append(rec)
                     fh.write(json.dumps(rec) + "\n")
