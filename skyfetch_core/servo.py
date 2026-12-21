@@ -1,0 +1,43 @@
+"""S5b: gurdy3's wrist-camera visual servo for OUR top-down grasp (flag ugv_visual_servo; user-approved plan 2026-12-21).
+
+gurdy_core.visual_servo / vision.object3d / low_obstacles are unchanged copies of gurdy3 10c0ea8 (third_party/gurdy_core,
+docs/provenance.md). Two things differ for us and are set here, not in the copies:
+  - the grasp-zone target: gurdy3's CLASS_INFO zones are its SIDE-grasp zones (0.35 m behind base_link for round
+    objects); ours are the top-down zones of skyfetch_core.grasp_topdown (can 0.2525, extinguisher 0.2225 m);
+  - the view pose: gurdy3's servo_view / servo_view_far see our closer zones cut / not at all, so each class gets a
+    view pose searched on synthetic wrist frames (object detected at the zone +- 7 cm in 8 directions, fully in view
+    within +- 2 cm), kept LIMIT_MARGIN inside every joint limit.
+The rig is the S5a Gazebo runner (or a test double): wrist_view() -> (depth, K, T_base_opt), step(dx, dy), now().
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from skyfetch_core import grasp_topdown as T
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "third_party" / "gurdy_core"))
+from gurdy_core import visual_servo as V  # noqa: E402
+
+LIMIT_MARGIN = 0.05            # rad inside every joint limit
+VIEW_Q = {"can": [0.0, 2.15, -2.05, -1.2, 0.0], "mini_extinguisher": [0.0, 2.25, -2.2, -1.2, 0.0]}
+
+
+def view_q(cls: str) -> list:
+    return list(VIEW_Q[cls])
+
+
+def _class_info(cls: str):
+    shape, rprior, h, _zone = V.CLASS_INFO[cls]
+    return (shape, rprior, h, T.zone(cls))
+
+
+def run(rig, cls: str, prior_xy=None, prm=None):
+    """Servo the object (believed at prior_xy, base_link) into OUR top-down zone. -> gurdy3 ServoResult."""
+    saved = V.CLASS_INFO[cls]
+    V.CLASS_INFO[cls] = _class_info(cls)                  # our zone for this run only (the copy itself is unchanged)
+    try:
+        return V.VisualServo(rig, prm or V.ServoParams(),
+                             arm_reachable=lambda c, xy: T.plan(c, xy)["ok"]).run(cls, prior_xy=prior_xy)
+    finally:
+        V.CLASS_INFO[cls] = saved

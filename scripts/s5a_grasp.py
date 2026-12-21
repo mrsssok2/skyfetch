@@ -20,12 +20,16 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray
+from sensor_msgs.msg import CameraInfo, Image, JointState
+from std_msgs.msg import Bool, Float64MultiArray
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 sys.path.insert(0, "/home/ubuntu/skyfetch")
 from skyfetch_core import grasp_topdown as T  # noqa: E402
+from skyfetch_core import perception  # noqa: E402
+
+MODE_OFFSETS = {"A": [(0.0, 0.0)] * 5, "B": T.MODE_B_OFFSETS,                       # B: 2 cm (S5a)
+                "C": [(3.5 * x, 3.5 * y) for x, y in T.MODE_B_OFFSETS]}          # C: 7 cm, the drone's real error
 
 WORLD = "skyfetch_lab"
 ARM = ["arm_yaw", "arm_shoulder", "arm_elbow", "arm_wrist_pitch", "arm_wrist_roll"]
@@ -84,6 +88,18 @@ class Rig(Node):
         self.create_subscription(JointState, "/joint_states", self._js, 20)
         self.ac = ActionClient(self, FollowJointTrajectory, "/arm_controller/follow_joint_trajectory")
         self.grip = self.create_publisher(Float64MultiArray, "/gripper_controller/commands", 2)
+        self.trig = self.create_publisher(Bool, "/wrist_camera/trigger", 2)
+        self.depth, self.K = None, None
+        self.create_subscription(Image, "/wrist_camera/depth_image", self._depth, 2)
+        self.create_subscription(CameraInfo, "/wrist_camera/camera_info",
+                                 lambda m: setattr(self, "K", (m.k[0], m.k[4], m.k[2], m.k[5])), 2)
+
+    def _depth(self, m):
+        self.depth = (m.header.stamp.sec + m.header.stamp.nanosec * 1e-9,
+                      perception.image_depth(m.height, m.width, m.step, m.encoding, m.data))
+
+    def q_arm(self):
+        return [self.js.get(n, 0.0) for n in ARM]
 
     def _js(self, m):
         for n, p in zip(m.name, m.position):
@@ -124,9 +140,38 @@ class Rig(Node):
             rclpy.spin_once(self, timeout_sec=0.02)
 
 
-def one_try(node, sampler, obj, name, mode, k, base_z):
+class ServoRig:
+    """gurdy3 VisualServo robot interface on the Gazebo hexapod: triggered wrist depth frames, teleport body steps."""
+
+    def __init__(self, node, base_z):
+        self.n, self.base_z = node, base_z
+
+    def now(self):
+        return self.n.sim
+
+    def wrist_view(self):
+        a, _ = T.load()
+        t0 = self.n.sim
+        w0 = time.time()
+        while time.time() - w0 < 5.0:
+            self.n.trig.publish(Bool(data=True))
+            self.n.spin_for(0.15)
+            if self.n.depth is not None and self.n.depth[0] > t0 and self.n.K is not None:
+                import numpy as np
+                return self.n.depth[1], self.n.K, T.A.T_base_wrist_optical(a, np.array(self.n.q_arm()))
+        raise RuntimeError("no wrist depth frame after the trigger")
+
+    def step(self, dx, dy):
+        p = model_pose("gurdy")
+        x, y, yaw = p[0], p[1], p[5]
+        c, s = math.cos(yaw), math.sin(yaw)
+        set_pose("gurdy", x + c * dx - s * dy, y + s * dx + c * dy, self.base_z, yaw)
+        self.n.spin_for(2.0)
+
+
+def one_try(node, sampler, obj, name, mode, k, base_z, servo=False):
     a, robot = T.load()
-    off = (0.0, 0.0) if mode == "A" else T.MODE_B_OFFSETS[k % len(T.MODE_B_OFFSETS)]
+    off = MODE_OFFSETS[mode][k % 5]
     rec = {"class": obj["class"], "mode": mode, "try": k, "offset": [round(v, 4) for v in off]}
     node.gripper(GRIP_OPEN)
     rec["fold"] = node.arm([a.poses["folded"]], 2.0)
@@ -146,7 +191,39 @@ def one_try(node, sampler, obj, name, mode, k, base_z):
         rec["outcome"], rec["detail"] = "error", "object pose not readable before the grasp"
         return rec, False
     xy_rest, z_rest = (op[0], op[1]), op[2]
-    p = T.plan(obj["class"], T.zone(obj["class"]))
+    aim = T.zone(obj["class"])
+    if servo:                                             # S5b: re-locate with the wrist camera, step the body
+        from skyfetch_core import servo as SV
+        rec["view"] = node.arm([SV.view_q(obj["class"])], 2.0)
+        node.spin_for(1.0)
+        t_s = node.sim
+        try:
+            sres = SV.run(ServoRig(node, base_z), obj["class"], prior_xy=aim)
+        except Exception as e:                            # noqa: BLE001 - recorded, the try is an error
+            rec["outcome"], rec["detail"] = "error", f"servo: {e!r}"
+            return rec, False
+        rec["servo"] = {"ok": sres.ok, "code": sres.code, "steps": sres.steps,
+                        "residual": None if sres.residual is None else round(sres.residual, 4),
+                        "est_xy": None if sres.obs is None or sres.obs.xy is None else [round(v, 4) for v in sres.obs.xy],
+                        "sim_s": round(node.sim - t_s, 1), "log": sres.log}
+        rp = model_pose("gurdy")
+        op = model_pose(name)
+        if rp and op:
+            tb = T.world_to_base((rp[0], rp[1], rp[5]), (op[0], op[1]))
+            rec["servo"]["true_xy"] = [round(v, 4) for v in tb]
+            if sres.obs is not None and sres.obs.xy is not None:
+                rec["servo"]["est_err_m"] = round(math.hypot(sres.obs.xy[0] - tb[0], sres.obs.xy[1] - tb[1]), 4)
+            pl = {"x": rp[0], "y": rp[1], "yaw": rp[5]}
+        if not sres.ok:
+            rec["outcome"], rec["detail"] = "error", f"servo {sres.code}"
+            node.arm([a.poses["folded"]], 2.0)
+            return rec, False
+        aim = tuple(sres.obs.xy)
+    p = T.plan(obj["class"], aim)
+    if not p["ok"]:
+        rec["outcome"], rec["detail"] = "error", f"no top-down plan at {aim}: {p['reason']}"
+        node.arm([a.poses["folded"]], 2.0)
+        return rec, False
     wps, ig = p["waypoints"], p["i_grasp"]
     rec["pre"] = node.arm([wps[0]], 2.0)
     rec["descend"] = node.arm(wps[1:ig + 1], 0.4)
@@ -178,6 +255,8 @@ def one_try(node, sampler, obj, name, mode, k, base_z):
 
 def main():
     out, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    modes = (sys.argv[3] if len(sys.argv) > 3 else "A,B").split(",")
+    servo = len(sys.argv) > 4 and sys.argv[4] == "servo"
     dev = yaml.safe_load(open("/home/ubuntu/skyfetch/tests/dev/s5a_dev_v1.yaml"))
     sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
     from gurdy_core.robot import load_robot
@@ -197,14 +276,18 @@ def main():
                f'sdf_filename: "{sdf}" name: "{name}" pose: {{position: {{x: {obj["x"]}, y: {obj["y"]}, z: 0}}}}')
             node.spin_for(1.0)
             sampler = PoseSampler(node, name)
-            for mode in ("A", "B"):
+            for mode in modes:
                 for k in range(n):
-                    rec, stop = one_try(node, sampler, obj, name, mode, k, base_z)
+                    rec, stop = one_try(node, sampler, obj, name, mode, k, base_z, servo=servo)
+                    rec["servo_on"] = servo
                     rows.append(rec)
                     fh.write(json.dumps(rec) + "\n")
                     fh.flush()
-                    print(json.dumps({x: rec.get(x) for x in ("class", "mode", "try", "outcome", "lifted", "sank", "knocked",
-                                                              "detail", "fingers_hold")}), flush=True)
+                    sv = rec.get("servo") or {}
+                    print(json.dumps({**{x: rec.get(x) for x in ("class", "mode", "try", "outcome", "lifted", "sank", "knocked",
+                                                                 "detail", "fingers_hold")},
+                                      **({"servo": {x: sv.get(x) for x in ("code", "steps", "residual", "est_err_m")}} if sv else {})}),
+                          flush=True)
                     if stop:
                         break
                 if stop:

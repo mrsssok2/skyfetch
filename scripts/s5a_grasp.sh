@@ -8,9 +8,12 @@ IMAGE=skyfetch/px4:jazzy-v1.17.0
 NAME=skyfetch_s5a_$$
 REPO=$(pwd)
 N=${N:-5}
+MODES=${MODES:-A,B}
+SERVO=${SERVO:-}                       # SERVO=servo: S5b wrist-camera visual servo before the grasp (flag ugv_visual_servo)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s5a_grasp" || exit 1
-out=results/s5a/grasp_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
+out=results/s5a/grasp${SERVO:+_servo}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
+echo "modes=$MODES servo=${SERVO:-off} n=$N" > "$out/config.txt"
 cin=/home/ubuntu/skyfetch/$out
 cleanup() {
   kill "${sampler:-}" "${psamp:-}" 2>/dev/null || true
@@ -20,6 +23,8 @@ cleanup() {
 }
 trap cleanup EXIT
 docker run -d --name "$NAME" --init --memory 6g --network none \
+  --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e GALLIUM_DRIVER=d3d12 -e MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA \
+  -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
   -e ROS_DOMAIN_ID=10 -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e GZ_PARTITION=skyfetch_s5a \
   -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
@@ -35,6 +40,8 @@ dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --h
 for i in $(seq 60); do dx "gz topic -l 2>/dev/null | grep -q /world/skyfetch_lab/clock" && break; sleep 1; done
 echo "gz up after $(( $(date +%s) - t0 )) s"
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
+     /wrist_camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image /wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo \
+     /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \
      --ros-args -r /world/skyfetch_lab/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH && \
      ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=false > $cin/hexapod.log 2>&1"
@@ -44,7 +51,7 @@ grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controlle
 sleep 8
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && timeout 5400 python3 scripts/s5a_grasp.py $cin $N" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e
