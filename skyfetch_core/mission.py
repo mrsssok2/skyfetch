@@ -24,7 +24,8 @@ from skyfetch_core.safety import ALLOW, CLAMP, DESCEND, LAND, MOVE_AWAY, REFUSE,
 from skyfetch_core.ugv_fetch import FetchGoal
 
 FETCHED, NOT_FOUND, REFUSED, ABORTED = "FETCHED", "NOT_FOUND", "REFUSED", "ABORTED"
-SEARCH_INCOMPLETE = "SEARCH_INCOMPLETE"   # the target was not found AND the search did not cover everything (INC-15)
+SEARCH_INCOMPLETE = "SEARCH_INCOMPLETE"
+FOUND = "FOUND"                           # drone-only mission (no ground robot, S3): target confirmed + located   # the target was not found AND the search did not cover everything (INC-15)
 
 
 class Mission:
@@ -552,6 +553,10 @@ class Mission:
             self.ugv_client.start(FetchGoal(self.ask["class"], self.ask.get("color"), (m[0], m[1]), W.HOME))
             self._set("UGV")
         else:
+            if self.ask and self.result is None and self.target is not None and self.ugv_client is None \
+                    and self.after_land == "ugv" and not self.estopped:
+                self.result = FOUND                  # drone-only: found and located, nobody to fetch it
+                self._ev("target_found", f"{self.target.mean[0]:.3f},{self.target.mean[1]:.3f}")
             if self.ask and self.result is None:
                 if self.target is None:
                     self._end_search(NOT_FOUND, "landed before the search ended")   # NOT_FOUND only if complete

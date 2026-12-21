@@ -15,6 +15,7 @@ return, land (the d02 pattern).
 """
 import json
 import math
+import random
 import time
 
 import rclpy
@@ -28,6 +29,7 @@ from ros_gz_interfaces.msg import Contacts
 from rosgraph_msgs.msg import Clock
 from tf2_ros import Buffer, StaticTransformBroadcaster, TransformBroadcaster, TransformListener
 
+from skyfetch_core import geocam
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.config import load_yaml, safety as load_safety
@@ -49,6 +51,13 @@ class MissionNode(Node):
         self.declare_parameter("out", "/tmp/uav_mission.json")
         self.declare_parameter("ask_class", "can")
         self.declare_parameter("ask_color", "red")
+        # one real target for the geometric camera (user 2026-12-21; empty class = no target in the world)
+        self.declare_parameter("target_class", "")
+        self.declare_parameter("target_color", "red")
+        self.declare_parameter("target_x", 0.0)
+        self.declare_parameter("target_y", 0.0)
+        self.declare_parameter("target_h", 0.06)            # the point the camera sees (can centre, 0.12 m tall)
+        self.declare_parameter("camera_seed", 0)
         self.declare_parameter("wall_timeout_s", 3000.0)
         self.declare_parameter("door_align_crossing", False)
         self.declare_parameter("surface_clearance_planning", False)
@@ -61,6 +70,14 @@ class MissionNode(Node):
         self.dt = 1.0 / self.cfg["uav"]["setpoint_rate_hz"]
         self.px4 = Px4Ros(self, "uav")
         self.truth = G.truth_grid()
+        tc = self.get_parameter("target_class").value
+        self.watch = None
+        self.gt_yaw = None
+        if tc:
+            obj = {"class": tc, "color": self.get_parameter("target_color").value,
+                   "x": float(self.get_parameter("target_x").value), "y": float(self.get_parameter("target_y").value)}
+            self.watch = geocam.TargetWatch(obj, float(self.get_parameter("target_h").value), self.truth,
+                                            random.Random(int(self.get_parameter("camera_seed").value)))
         self.grid = G.Grid(self.truth.w, self.truth.h, self.truth.res, self.truth.origin)
         f = G.truth_grid(0.05)
         self.fine = G.Grid(f.w, f.h, f.res, f.origin)            # SLAM resolution, for door detection only
@@ -135,6 +152,8 @@ class MissionNode(Node):
         if self.gt is not None and t > self.gt[0]:
             self.gt_prev = self.gt
         self.gt = (t, p.x, p.y, p.z)
+        q = m.pose.pose.orientation
+        self.gt_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
     def on_contacts(self, m):
         names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
@@ -144,6 +163,10 @@ class MissionNode(Node):
     def on_camera_timer(self):
         if self.mission is not None and self.mission.state not in ("IDLE", "DONE"):
             self.mission.on_camera()
+            st = self.mission.f.state()
+            if self.watch is not None and self.gt is not None and self.gt_yaw is not None and not st.landed:
+                # the image is formed from where the drone REALLY is; the mission locates with its PX4 pose
+                self.watch.frame(self.now(), self.mission, self.gt[1:], self.gt_yaw)
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -276,6 +299,7 @@ class MissionNode(Node):
         r["maps"] = {k: {"w": g.w, "h": g.h, "res": g.res, "origin": g.origin, "cells": g.cells}   # for analysis
                      for k, g in (("mission_0.1", self.grid), ("doors_0.05", self.fine))}
         r["slam_diag"] = {"summary": self.diag.summary(), "tf": self.diag.tf, "maps": self.diag.maps}
+        r["target"] = None if self.watch is None or m is None else self.watch.summary(m)
         r["contact_msgs_total"] = len(self.contacts)
         r["contacts"] = self.contacts[:100]
         if self.gt is not None:
@@ -296,7 +320,7 @@ class MissionNode(Node):
         with open(self.out, "w") as fh:
             json.dump(r, fh, indent=1)
         self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
-            "why", "result", "search", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
+            "why", "result", "search", "target", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
             "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "min_wall_gap_by_kind", "px4_vs_gt_max_m", "rooms",
             "contact_msgs_total")}))
 

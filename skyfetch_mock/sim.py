@@ -5,7 +5,7 @@ import math
 import random
 import time
 
-from skyfetch_core import frames
+from skyfetch_core import frames, geocam
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.config import load_yaml, safety as load_safety
@@ -65,19 +65,10 @@ class MockSim:
         for i, o in enumerate(self.objects):
             if i == self.ugv.carrying:
                 continue
-            h = HEIGHT.get(o["class"], 0.25)
-            pr = m.cam.project((o["x"], o["y"], h), pos, yaw)
-            if pr is None or not G.line_clear(self.truth, self.truth_occ, (st.x, st.y), (o["x"], o["y"])):
-                continue
-            if self.rng.random() > 0.9:
-                continue
-            u, v, d = pr
-            u += self.rng.gauss(0, 1.0)
-            v += self.rng.gauss(0, 1.0)
-            d += self.rng.gauss(0, 0.02)
-            if 0 <= u < m.cam.width and 0 <= v < m.cam.height:
+            det = geocam.detect(m.cam, o, pos, yaw, self.truth, self.truth_occ, self.rng, HEIGHT.get(o["class"], 0.25))
+            if det is not None:
                 self.detections += 1
-                m.on_detection(o["class"], o.get("color"), u, v, d)
+                m.on_detection(o["class"], o.get("color"), *det)
 
     # ---- step -------------------------------------------------------------------------------------------------
     def step(self) -> None:
