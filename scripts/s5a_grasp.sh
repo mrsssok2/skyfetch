@@ -48,8 +48,8 @@ dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && timeout 540
   > "$out/run.log" 2>&1
 rc=$?
 set -e
-grep '^{' "$out/run.log" | cut -c1-300
-grep 'SUMMARY' "$out/run.log" | tail -1
+grep '^{' "$out/run.log" | cut -c1-300 || true
+grep 'SUMMARY' "$out/run.log" | tail -1 || true
 {
   echo "rc=$rc wall_s=$(( $(date +%s) - t0 ))"
   echo "wsl_used_peak_mb=$(awk 'NR>1{if($2>m)m=$2}END{print m}' "$out/ram.tsv")"

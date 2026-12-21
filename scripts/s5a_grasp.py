@@ -37,10 +37,18 @@ def gz(*args, timeout=10):
     return subprocess.run(["gz", *args], capture_output=True, text=True, timeout=timeout).stdout
 
 
-def model_pose(name):
-    out = gz("model", "-m", name, "-p")
-    m = re.search(r"\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)\s*\]\s*\n\s*\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)", out)
-    return tuple(float(v) for v in m.groups()) if m else None
+def model_pose(name, tries: int = 5):
+    """(x, y, z, roll, pitch, yaw) or None after `tries` failed queries (first S5a run: one transient None crashed it)."""
+    for _ in range(tries):
+        try:
+            out = gz("model", "-m", name, "-p")
+        except subprocess.TimeoutExpired:
+            continue
+        m = re.search(r"\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)\s*\]\s*\n\s*\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)", out)
+        if m:
+            return tuple(float(v) for v in m.groups())
+        time.sleep(0.2)
+    return None
 
 
 def set_pose(name, x, y, z, yaw=0.0):
@@ -134,13 +142,16 @@ def one_try(node, sampler, obj, name, mode, k, base_z):
         rec["detail"] = "robot not standing after the teleport (fall?)"
         return rec, True
     op = model_pose(name)
+    if op is None:
+        rec["outcome"], rec["detail"] = "error", "object pose not readable before the grasp"
+        return rec, False
     xy_rest, z_rest = (op[0], op[1]), op[2]
     p = T.plan(obj["class"], T.zone(obj["class"]))
     wps, ig = p["waypoints"], p["i_grasp"]
     rec["pre"] = node.arm([wps[0]], 2.0)
     rec["descend"] = node.arm(wps[1:ig + 1], 0.4)
     op = model_pose(name)
-    xy_close = (op[0], op[1])
+    xy_close = (op[0], op[1]) if op else None
     node.gripper(GRIP_CLOSE)
     node.spin_for(1.0)
     sampler.rows, sampler.on = [], True
@@ -156,7 +167,8 @@ def one_try(node, sampler, obj, name, mode, k, base_z):
     rec.update(res.to_dict())
     rec["fingers_hold"] = [None if f is None else round(f, 4) for f in fingers]
     rec["samples"] = {"lift": len(lift_z), "hold": len(hold_z)}
-    rec["true_obj_in_base_at_close"] = [round(v, 4) for v in T.world_to_base((pl["x"], pl["y"], pl["yaw"]), xy_close)]
+    rec["true_obj_in_base_at_close"] = None if xy_close is None else \
+        [round(v, 4) for v in T.world_to_base((pl["x"], pl["y"], pl["yaw"]), xy_close)]
     node.gripper(GRIP_OPEN)
     node.spin_for(1.0)
     node.arm([a.poses["folded"]], 2.0)
