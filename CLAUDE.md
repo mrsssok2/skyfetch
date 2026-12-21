@@ -185,5 +185,8 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 - 2026-12-21 INC-2026-12-21-04: the older setpoint gaps (<= 0.608 s) = planning in the node's single thread (all 12 gaps of S3 run 8 at EXPLORE_PLAN ticks); StreamGuard re-sends the last control cycle (<= 1.5 s, heartbeat-only while landing).
 - 2026-12-21 S4 chair run (GAZEBO, n=1, all six flags; `docs/results/2026-12-21_s4c_chair_run.md`): FOUND correct (0.024 m), pad 0.058 m, 0 contacts; chair backrest kept 0.567 m away (marked by the layer: 10 cells, h 0.92); deferred confirmation flew; **in offboard: max heartbeat gap 0.16 s, setpoint 0.28 s, 0 gaps > 0.3 s** (fixes work; control thread still stalls up to 0.601 s, bridged). 260 detections, 208 false (none of the asked class + colour).
 
+- 2026-12-21 StreamGuard never repeats a velocity (zero-velocity hold; user, tested).
+- 2026-12-21 S5b visual servo (GAZEBO, hexapod + arm, 1 ms, wrist RGB-D, n=5 per object per mode; `docs/results/2026-12-21_s5b_visual_servo.md`) — GATE: gurdy3 visual_servo / object3d / low_obstacles (unchanged copies) with our zones + searched view poses: **can 5/5 + 5/5, mini_extinguisher 5/5 + 5/5 at 2 cm and 7 cm offsets** (S5a without servo: 1/10 at 2 cm); servo estimate <= 4.2 mm from the truth; 0-2 teleport steps; RTF 0.386. Not run: walking steps, full fetch chain, other classes.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
