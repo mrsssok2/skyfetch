@@ -58,3 +58,49 @@ def chair_clearance(trace: list, chair_xy) -> dict:
                 best = (d, [round(t, 2), round(gx, 3), round(gy, 3), round(gz, 3)])
     return {"min_horizontal_m_to_parts_above_gear": None if best[1] is None else round(best[0], 3), "at": best[1],
             "possible_contact": best[0] < HALF_SPAN_M}
+
+
+def run_report(out_dir: str) -> dict:
+    """Per-run report (user 2026-12-21): FOUND correctness, detections true / false (by class, and of the asked class +
+    colour), ignored detections (pad / home zones), chair clearance, PX4's max setpoint gap while in OFFBOARD."""
+    import json
+    import os
+
+    import yaml
+    d = json.load(open(os.path.join(out_dir, "explore.json")))
+    sc = yaml.safe_load(open(os.path.join(out_dir, "scenario.yaml")))["scenarios"][0]
+    objs = ([sc["target"]] if sc.get("target") else []) + list(sc.get("distractors") or [])
+    rep = {"result": d.get("result"),
+           "found": found_correct(d.get("result"), (d.get("target") or {}).get("estimate_xy"), sc.get("target")),
+           "ignored_detections_pad_home": d.get("ignored_detections")}
+    if d.get("detector"):
+        from skyfetch_core.config import load_yaml
+        from skyfetch_core import world_spec as W
+        mg = load_yaml("mission.yaml")["uav"]["detect_ignore_margin_m"]
+
+        def in_zone(e):
+            if e is None:
+                return False
+            h = W.PAD_SIZE_M / 2 + mg
+            return (abs(e[0] - W.PAD[0]) <= h and abs(e[1] - W.PAD[1]) <= h) or \
+                math.hypot(e[0] - W.HOME[0], e[1] - W.HOME[1]) <= W.HOME_RADIUS_M + mg
+        dets = d["detector"]["detections"]
+        rep["detections_in_pad_home_zones"] = sum(1 for x in dets if in_zone(x.get("est_xy")))
+        c = classify_detections([x for x in dets if not in_zone(x.get("est_xy"))], objs, sc["ask"])
+        rep["detections"] = {k: c[k] for k in ("detections", "true", "false", "false_by_class")}
+        rep["false_of_asked_class_and_colour"] = len(c["false_of_asked_class_and_colour"])
+        rep["first_true_sight"] = c["first_true_sight_of_target"]
+    for o in objs:
+        if o["class"] == "chair":
+            rep["chair_clearance"] = chair_clearance(d["trace"], (o["x"], o["y"]))
+    gp = os.path.join(out_dir, "setpoint_gaps.json")
+    if os.path.exists(gp):
+        g = json.loads(open(gp).read().strip().splitlines()[-1])
+        rep["setpoint_gap_in_offboard"] = {k: g[k].get("in_offboard") for k in ("offboard_control_mode", "trajectory_setpoint")}
+    return rep
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    print(json.dumps(run_report(sys.argv[1]), indent=1))

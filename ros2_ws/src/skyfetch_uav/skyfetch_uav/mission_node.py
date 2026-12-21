@@ -387,6 +387,7 @@ class MissionNode(Node):
                 r["target"]["estimate_xy"] = [round(v, 3) for v in m.target.mean[:2]]
                 r["target"]["error_m"] = round(math.hypot(m.target.mean[0] - tx, m.target.mean[1] - ty), 3)
         g = getattr(self, "guard", None)
+        r["ignored_detections"] = None if m is None else m.ignored_detections
         r["stream_guard"] = None if g is None else {"resends": g.resends, "max_control_thread_gap_s": round(g.max_main_gap, 3)}
         r["contact_msgs_total"] = len(self.contacts)
         r["contacts"] = self.contacts[:100]

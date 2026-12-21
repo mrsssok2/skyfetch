@@ -41,7 +41,8 @@ class Mission:
             self.low = LowObstacleLayer(grid, dict(cfg["uav"], cruise_alt_m=cfg["uav"]["cruise_alt_m"]))
         self._doors_cache = (None, [])
         self.unreached_rooms: list = []
-        self._confirm_deferred = False            # a confirmation waited for a door crossing to end (logged once)
+        self._confirm_deferred = False
+        self.ignored_detections = 0               # detections dropped in the pad / home zones (user 2026-12-21)            # a confirmation waited for a door crossing to end (logged once)
         self.confirm_xy = None           # rooms the search did not cover (with SEARCH_INCOMPLETE)
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
@@ -253,6 +254,14 @@ class Mission:
         if not st.landed:
             self.seen |= footprint_cells(self.map, self.cam, st.x, st.y, st.z, self.f.heading_enu())
 
+    def ignored_zone(self, xy) -> bool:
+        """Inside the drone pad or the hexapod home zone (+ detect_ignore_margin_m): no object can be there."""
+        mg = self.cfg["uav"]["detect_ignore_margin_m"]
+        h = W.PAD_SIZE_M / 2 + mg
+        if abs(xy[0] - W.PAD[0]) <= h and abs(xy[1] - W.PAD[1]) <= h:
+            return True
+        return math.hypot(xy[0] - W.HOME[0], xy[1] - W.HOME[1]) <= W.HOME_RADIUS_M + mg
+
     def on_detection(self, cls: str, color, u: float, v: float, depth: float | None, pose=None) -> None:
         """pose = (x, y, z, yaw) of the drone when the image was taken (S4: up to 0.2 s before now); None = now."""
         if pose is None:
@@ -261,6 +270,9 @@ class Mission:
         else:
             pos, yaw = tuple(pose[:3]), pose[3]
         p = self.cam.backproject(u, v, depth, pos, yaw) if depth else self.cam.floor_hit(u, v, pos, yaw)
+        if p is not None and self.ignored_zone(p):
+            self.ignored_detections += 1
+            return
         if p is not None:
             self.tracker.add(cls, color, p)
 

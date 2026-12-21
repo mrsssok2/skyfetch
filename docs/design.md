@@ -314,3 +314,8 @@ Each stage gets its own plan, approved by the user, before it is built.
     - **People avoidance never relies on the detector alone** (det_v32_s produced 2 false mannequin detections in 471 rig frames). The people rule (>= 1.5 m, never overhead) keeps its own input; a detector "mannequin" may only add caution, never remove it.
     - S5a plan approved (minimal top-down grasp, no MoveIt).
     - Next: S4b (drone mission with camera + detector + tiling, low-obstacle layer + four S3 flags, `tests/dev/s4b_dev_v1.yaml`), then S5a grasp dev runs (`tests/dev/s5a_dev_v1.yaml`, n = 5 per object per mode), stop at the gate; stop on any safety violation.
+17. **After S4b / S5a** (user, 2026-12-21):
+    - Grasp: option (a), gurdy3's wrist-camera visual servo, minimal port (wrist camera + visual_servo + what it needs, no MoveIt); plan first; then re-measure mode B (2 cm) and the drone's real error (~7 cm).
+    - Offboard stream: fly the detector-thread fix, find the older gap cause (INC-2026-12-21-04: planning in the control thread; StreamGuard), report the max setpoint gap in OFFBOARD per run (`scripts/ulog_gaps.py`).
+    - Detections inside the drone pad / hexapod home zone (+0.15 m) are ignored (no object can be there by the placement rules); the asked class + colour + 3 hits rule stays; false detections reported per run (`python -m skyfetch_core.s4b_report <run dir>`).
+    - Chair test with the user's positions (chair (1.6, 2.4), red mini_toolbox (2.8, 5.2)): FOUND 0.024 m, backrest clearance 0.567 m.

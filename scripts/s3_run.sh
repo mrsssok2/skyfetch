@@ -208,4 +208,10 @@ ncontact=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/co
   echo "gpu_mem_used_peak_mib=$(awk -F', ' '{if($2>m)m=$2}END{print m}' "$out/gpu.csv") (whole GPU)"
   echo "process_rss_peak_mb:"; awk -F'\t' '{if($3>m[$2])m[$2]=$3}END{for(k in m)printf "  %s %d\n", k, m[k]/1024}' "$out/procs.tsv" | sort -k2 -rn | head -8
 } | tee "$out/summary.txt"
+# per-run detection / FOUND / chair / setpoint-gap report for scenario runs (user 2026-12-21)
+if [ -n "${SCENARIO:-}" ] && [ -f "$out/explore.json" ]; then
+  PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python
+  $PY -m skyfetch_core.s4b_report "$out" > "$out/run_report.json" 2>&1 || true
+  cat "$out/run_report.json"
+fi
 exit $rc

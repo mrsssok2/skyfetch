@@ -31,3 +31,19 @@ def test_chair_clearance_uses_parts_above_the_gear():
     assert r["possible_contact"] and r["min_horizontal_m_to_parts_above_gear"] < 0.38   # the 0.925 m back is 0.24 m away
     low = [[0, "X", 3.25, 4.9, 0.6]]                                         # descending: the seat counts too
     assert R.chair_clearance(low, (3.2, 4.9))["min_horizontal_m_to_parts_above_gear"] == 0.0
+
+
+def test_run_report_on_a_saved_run_dir(tmp_path):
+    import json
+    import yaml
+    sc = {"scenarios": [{"id": "x", "ask": {"class": "small_box", "color": "purple"}, "target": OBJS[0],
+                         "distractors": OBJS[1:], "mannequin": None, "expect": "FETCHED"}]}
+    (tmp_path / "scenario.yaml").write_text(yaml.safe_dump(sc))
+    dets = [{"t": 1, "name": "small_box", "colour": "green", "est_xy": [0.96, 3.1]},          # home marker: ignored
+            {"t": 2, "name": "small_box", "colour": "purple", "est_xy": [5.31, 2.9]}]
+    (tmp_path / "explore.json").write_text(json.dumps({"result": "FOUND", "target": {"estimate_xy": [5.3, 2.92]},
+                                                       "detector": {"detections": dets}, "trace": [[0, "X", 1, 1, 1.0]],
+                                                       "ignored_detections": 1}))
+    r = R.run_report(str(tmp_path))
+    assert r["found"]["correct"] and r["detections_in_pad_home_zones"] == 1
+    assert r["detections"]["false"] == 0 and r["detections"]["true"] == 1 and "chair_clearance" in r
