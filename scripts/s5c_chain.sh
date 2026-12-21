@@ -6,6 +6,7 @@
 # The shared lock is held for BOTH phases (the inner scripts see GPU_LOCK_OWNER_PID and do not re-acquire).
 #   scripts/s5c_chain.sh SCENARIO_ID [DEV_YAML]       -> results/s5c/<id>_<ts>/{drone,hexapod,chain_report.json}
 #   DRONE_ONLY=true: stop after the drone phase (its run_report.json)
+#   CHAIN_YOLO=false CHAIN_LOW_OBST=false: camera off (geometric target camera, S3 style; diagnostic run C)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SID=${1:?scenario id}; DEV=${2:-tests/dev/s5c_dev_v1.yaml}
@@ -20,7 +21,7 @@ yaml.safe_dump({"suite": d["suite"], "world": d["world"], "scenarios": sc}, sys.
 PY
 t0=$(date +%s)
 set +e
-OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=true LOW_OBST=true DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
+OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=${CHAIN_YOLO:-true} LOW_OBST=${CHAIN_LOW_OBST:-true} DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
   SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
 set -e

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """IMU continuity in a PX4 ulog (results 5.16-5.17): gaps in sensor_combined (4 ms nominal) and EKF2 time_slip growth,
-in flight = from arming to the first AUTO_LAND, plus the final descent (AUTO_LAND while airborne).
+in flight = from arming to the first AUTO_LAND, plus the final descent (AUTO_LAND while airborne), and per mission
+phase (user 2026-12-21): "search" = arming to the first RETURN / LAND_APPROACH / LANDING / AVOID_THEN_LAND state of the
+node (explore.json states, sim time; PX4 SITL time = sim time), "return_landing" = from there to touchdown.
 Needs pyulog (not in requirements: PYULOG_PATH=<dir> or installed).
   python3 scripts/ulog_imu_gaps.py RUN_DIR [RUN_DIR ...]      (RUN_DIR holds ulog/*/*.ulg) -> one JSON line per run"""
 import glob
@@ -10,14 +12,22 @@ import sys
 
 import numpy as np
 
-if os.environ.get("PYULOG_PATH"):
-    sys.path.insert(0, os.environ["PYULOG_PATH"])
-from pyulog import ULog  # noqa: E402
-
 NAV_AUTO_LAND, ARMED = 18, 2
+RETURN_STATES = ("RETURN", "LAND_APPROACH", "LANDING", "AVOID_THEN_LAND")
+
+
+def return_start(states):
+    """Sim time of the first return / landing state in explore.json "states" ([t, name] rows), or None."""
+    for t, name in states or []:
+        if name in RETURN_STATES:
+            return float(t)
+    return None
 
 
 def gaps(run_dir: str) -> dict:
+    if os.environ.get("PYULOG_PATH"):
+        sys.path.insert(0, os.environ["PYULOG_PATH"])
+    from pyulog import ULog
     u = ULog(sorted(glob.glob(os.path.join(run_dir, "ulog", "*", "*.ulg")))[-1],
              ["vehicle_status", "sensor_combined", "estimator_status", "vehicle_land_detected"])
     g = lambda n: [x for x in u.data_list if x.name == n and x.multi_id == 0][0].data   # noqa: E731
@@ -45,7 +55,14 @@ def gaps(run_dir: str) -> dict:
                 "max_gap_ms": round(float(dt.max()) * 1e3, 1) if len(dt) else None,
                 "time_slip_growth_ms": None if sg is None else round(sg, 1),
                 "time_slip_growth_ms_per_min": None if sg is None else round(sg / mins, 1)}
-    return {"run": run_dir, "flight": window(t_arm, t_land), "descent": window(t_land, t_down)}
+    out = {"run": run_dir, "flight": window(t_arm, t_land), "descent": window(t_land, t_down)}
+    ej = os.path.join(run_dir, "explore.json")
+    t_ret = return_start(json.load(open(ej)).get("states")) if os.path.exists(ej) else None
+    if t_ret is not None and t_arm < t_ret < t_down:
+        out["search"] = window(t_arm, t_ret)
+        out["return_landing"] = window(t_ret, t_down)
+        out["return_start_s"] = round(t_ret, 2)
+    return out
 
 
 if __name__ == "__main__":
