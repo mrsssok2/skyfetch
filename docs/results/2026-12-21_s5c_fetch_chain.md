@@ -472,3 +472,31 @@ wrist-view rule: can / extinguisher / small_box keep the old rule; mini_cone use
 (>= 0.30: held 0.33-0.62, dropped 0.07-0.20, empty 0.00; **margin on the held side only 0.03**); mini_toolbox has no
 view rule yet (fingers only). On every saved dev frame (can + extinguisher n=1 probe, cone n=5 tries x 4 frames):
 held frames held, dropped / empty frames not held (28/28). small_box: no held frames of its own (old rule assumed).
+
+### 5.22 Full-chain dev runs for S7 readiness (`tests/dev/s5c_dev_v2.yaml`, user positions; GAZEBO, n=1)
+Run with the §12.20 procedure (detector_stop_on_return, ugv_wrist_yaw, held_check_per_class forced on).
+
+**d5 lime mini_cone (6.8, 5.0), run 1 (202354): hexapod phase INVALID.** Drone phase: FOUND, estimate 0.021 m, pad
+0.024 m, touchdown 0.252 m/s, uav_ugv min 1.546 m, 0 contacts, max setpoint gap 0.32 s (PX4 log; node wall 0.149 s),
+77 detections (6 true, 71 false: traffic_cone 59 on walls; asked class + colour false 0); IMU gaps search
+53.8 / 9.0 per min (> 12 / > 20 ms), **return/landing 17.0 / 0.0 per min** with the detector stopped (max 20 ms), slip
+254 ms/min; WSL peak 2850 MB. The hexapod phase ran to the end, then the script crashed while saving
+(`door_on` undefined after my flags change), so its record is lost. Fixed, with a test that checks the Gazebo-side
+scripts for undefined names.
+
+**d5 run 2 (203645): FAILED_DROPPED (no false claim).** Drone: FOUND 0.026 m, pad 0.025 m, touchdown 0.249 m/s,
+uav_ugv min 1.588 m, 0 contacts, setpoint gap 0.316 s (node wall 0.159 s), 72 detections (5 true, 67 false; asked
+class + colour false 0), IMU gaps search 1.9 / 0.0 per min, return/landing 0.0 / 0.0; WSL peak 2830 MB. Hexapod:
+out-walk 6.8 m (teleport), D-A door gap 0.157 m; servo ALIGNED_ARM, grasp OK (fingers 0.0205); carry walk aborted
+after 2.6 m of 7.1 m ("fingers closed"), held check "not held" (correct), cone left at (4.63, 4.75); hexapod RTF 0.53,
+WSL peak 2738 MB.
+**Root cause (from the saved files; not fixed, needs the user's decision):** the drone confirmed the cone early
+(65.8 s) and returned, so its map is 20.5 % unknown, including the whole C-D wall south of the door (every cell
+x 3.85-4.15, y 4.2-7.0 is unknown). `blocked_for_hexapod` treats unknown cells as passable, so both routes ran in a
+straight line from room D to room C **through the C-D wall** (out 2.82 m and carry 2.78 m through unknown cells):
+- the out leg teleported through the wall (teleport footprint clearance -0.34 m);
+- the carry walk pushed into the wall at x ~ 4.25 for ~23 s (footprint clearance -0.15 m);
+- the cone's tilt grew from ~0.03 to 0.94 rad and it fell out.
+d1-d3 never showed this because their targets were in mapped rooms.
+**d6 red mini_toolbox (2.8, 5.2): NOT RUN** (the same route bug can hit any target found before the rooms between
+are mapped).
