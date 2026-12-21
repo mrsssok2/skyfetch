@@ -43,7 +43,9 @@ def load():
 # Grasp-centre heights that differ from the gurdy3 rule (S7 readiness, user 2026-12-21). small_box: the rule gives 3.0 cm,
 # where the finger tips sit 4 mm above the floor, under the arm model's 5 mm collision margin (unchanged), so no top-down
 # zone exists; at 3.5 cm the tips clear the floor by 9 mm and the pads still cover the box from 0.9 to 5 cm.
-GRASP_H = {"small_box": 0.035}
+GRASP_H = {"small_box": 0.035,
+           # mini_cone (2026-12-21): tips 6 mm above the 6 cm-wide lower step (top 0.039), pads on the middle cylinder
+           "mini_cone": 0.065}
 
 
 def grasp_h(cls: str) -> float:

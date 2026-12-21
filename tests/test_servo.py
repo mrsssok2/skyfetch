@@ -95,3 +95,13 @@ def test_small_box_grasp_height_keeps_the_floor_margin():
     gz = T.A.ground_z(robot)
     for q in p["waypoints"]:
         assert T.A.collision_free(a, np.array(q), robot, gz, margin=0.005, opening=p["opening"])
+
+
+def test_mini_cone_grasp_height_clears_the_wide_lower_step():
+    """mini_cone (S7 readiness): collision model = base plate + cylinders r 0.030 (to 0.039 m), r 0.0205 (to 0.070),
+    r 0.0108 (to 0.100). Our rule (top - 2 cm = 0.08) would grip only the 2.2 cm tip; gurdy3's 0.05 is a SIDE grasp
+    (top-down, its finger tips would sit at 0.03 m beside the 6 cm step, opening 0.06 = the step's width). 0.065: tips
+    (2 cm below the grasp centre) 6 mm above the step, pads on the middle cylinder; a zone exists."""
+    assert T.grasp_h("mini_cone") == 0.065
+    assert T.grasp_h("mini_cone") - 0.02 >= 0.039 + 0.005
+    assert T.plan("mini_cone", T.zone("mini_cone"))["ok"]

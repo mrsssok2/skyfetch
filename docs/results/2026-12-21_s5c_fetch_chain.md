@@ -163,3 +163,36 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
   "RecvSrvRequest ... Host unreachable"; the servo then got no wrist frame -> FAILED_SERVO. Cause NOT found (no
   incident). The out leg crossed A-B by teleport on the map centreline: min footprint-door gap 0.110 m, max 0.05 m
   off centre (ground truth). WSL peak 2567 MB, container 569 MiB. Walk / live scan NOT exercised.
+
+### 5.9 d2 with the live-scan door crossing (`results/s5c/d2_extinguisher_20261221T161834`) — PASS: FETCHED (GAZEBO, n=1)
+- Drone phase: FOUND 0.034 m; pad 0.019 m; touchdown 0.254 m/s (watch item: > 0.25; MPC_LAND_SPEED 0.25 + tracking,
+  limit 0.3 unchanged); uav_ugv min 1.637 m airborne; 0 contacts; no safety stop / never-event; in offboard heartbeat
+  max 0.188 s, trajectory_setpoint 0.296 s (0 > 0.3; resolution: see 5.10.3); 39 false detections, 0 of the asked
+  class + colour; RTF mean 0.955; WSL 2799 MB, container 800 MiB.
+- Hexapod: nav out 64.6 s (teleport, A-B scan-measured), servo 1 step, grasp OK; carry walk 5.40 m path in 73.2 s
+  (0.077 m/s, RTF 0.466, end error 0.006 m), door stop: 2 checks, aligned at 0.0016 m; held object slip max 0.154 m
+  (final 0.019), tilt about base y up to 0.30 rad, base x 0.055 rad; held check OK; put-down look 0.0057 m;
+  **ground truth: upright, 0.016 m from home**. Hexapod RTF 0.451, WSL 2784 MB, container 720 MiB.
+- **Door crossings (ground truth): A-B teleport min footprint-frame gap 0.159 m, 0.001 m off centre; A-B walking
+  0.152 m, 0.009 m off centre** (d2 before the fix: 0.006 m). Live-scan door centre vs true: 0.0007 m (out), 0.0032 m
+  (carry); map centre 0.001 m here (the drone map was accurate at A-B in this run, so the scan was not needed to fix it).
+- Host log (started by hand for this run, `host_monitor_manual.tsv`): load1 max 6.45, CPU busy max 47.8 %, iowait
+  max 0.2 %, RAM available min 5184 MB, swap 0, GPU util max 78 %, max row gap 6.3 s (no VM pause); only our container.
+
+### 5.10 Questions from the d2 runs (user 2026-12-21; saved logs, no new long runs)
+1. **Gazebo freeze (RTF 0.016, run 151902): cause NOT found, no incident.** WSL journal ticks every 30 s with no gap in
+   15:15-16:20 (the VM did not pause / sleep); no other container started or stopped (docker events); the GPU lock was
+   ours. Kernel `dxgkio_* Ioctl failed` lines are present all day from 08:56 (not specific). No host CPU / GPU log
+   existed. Now every Gazebo run script starts `scripts/host_monitor.sh` (CPU busy, iowait, load, RAM, swap, GPU util /
+   memory / temperature / P-state, lock holder, containers, row gaps = VM pauses) + a summary line (test).
+2. **Drone estimate 0.149 m (run 151902): cause CONFIRMED = PX4 heading lag after fast yaw turns.** EKF2's yaw was
+   2.35-2.77 deg off the external-vision yaw at all 7 extinguisher detections (t 91.4-94.4 s, 3.3-4.0 m, 13-16 deg
+   down); the error builds during the LOOK turns (up to ~230 deg/s) and decays over ~15 s. Re-projected with the
+   true yaw the 7 errors drop from 0.111-0.173 m to 0.023-0.070 m. The good d2 run (0.032 m) saw the target at t 100-103 s
+   with 0.2-0.5 deg yaw error; same distances and angles. Not fixed yet (user's choice: (a) EKF2_EVA_NOISE, (b) place
+   detections with the external-vision heading at image time, (c) slower LOOK turns); the incident goes in with the fix.
+3. **0.300 s setpoint gap at 94.51 s in both runs = logging resolution.** PX4's logger records trajectory_setpoint at
+   most every 200 ms and offboard_control_mode every 100 ms (logged_topics.cpp in our image); both logs share the
+   0.1 s grid. "0.300 s" = no new setpoint in one 0.1 s slot; the true gap is 0.1-0.3 s. At that slot the heartbeat came
+   0.128 / 0.148 s late, at a re-plan (run 135708: a new EXPLORE_GO waypoint; run 151902: CONFIRM -> RETURN): the
+   known planning stall (INC-2026-12-21-04), bridged. The reported setpoint gap cannot see gaps < 0.2 s.
