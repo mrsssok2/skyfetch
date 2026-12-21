@@ -171,5 +171,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-21 S4 A1-A6 built (host + container checks, NOT flown): `skyfetch_core/detector.py` (gurdy3 copy), `colour.py` (hue vote per class), `perception.py` (box depth, image conversion, pose at image time), camera mount offset 0.12/0.05 m in the mission camera model, flag `yolo_detector` (default OFF) in mission_node, models `x500_skyfetch_lidar_cam` + `skyfetch_cam_rig`, gurdy3 object models + chair (provenance). Base image already has onnxruntime 1.20.1: 34.3 ms/frame median in the container (n=50), 148 MB; no derived image needed. 201 host tests.
 
+- 2026-12-21 S4a rig (GAZEBO, camera-only rig, n=1; `docs/results/2026-12-21_s4a_rig.md`) — DECISION GATE: det_v32_s from 1.0 m, 239 frames: recall mini_toolbox 42/45, mini_cone 23/29, chair 32/45, can 10/22, mini_extinguisher 11/28, **small_box (S4b target) 5/26**; position error median 0.013-0.031 m for small objects (chair 0.295); colour 91/91; FP 0.347/frame (small classes 0.033); 37.4 ms/frame. Rig RTF 0.065 (cause not found). Open before S4b: chair (0.925 m) is below the lidar plane and above the drone's gear -> unseen obstacle; 5 distractors > brief's 4. Waiting for the user's decision.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
