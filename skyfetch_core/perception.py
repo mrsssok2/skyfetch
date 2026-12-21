@@ -69,3 +69,53 @@ class PoseHistory:
             return None
         r = min(self.rows, key=lambda q: abs(q[0] - t))
         return r[1:] if abs(r[0] - t) <= max_dt else None
+
+
+class DetectorWorker:
+    """Runs the detector in its own thread so the control loop never waits for it (INC-2026-12-21-03: tiled inference took
+    up to 1.17 s inside the node's control thread; the offboard setpoint stream had gaps up to 0.896 s against PX4's
+    1.0 s COM_OF_LOSS_T). submit() never blocks and keeps only the newest pending frame; poll() returns finished frames
+    {t, pose, rows, ms} for the caller's thread (the mission is only touched there)."""
+
+    def __init__(self, detector):
+        import threading
+        self.det = detector
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._pending = None
+        self._done: list = []
+        self._run = True
+        self._th = threading.Thread(target=self._loop, daemon=True)
+        self._th.start()
+
+    def submit(self, t, rgb, depth, pose) -> None:
+        with self._lock:
+            self._pending = (t, rgb, depth, pose)
+        self._wake.set()
+
+    def poll(self) -> list:
+        with self._lock:
+            out, self._done = self._done, []
+        return out
+
+    def stop(self) -> None:
+        self._run = False
+        self._wake.set()
+        self._th.join(timeout=5)
+
+    def _loop(self) -> None:
+        import time
+        while self._run:
+            self._wake.wait()
+            with self._lock:
+                job, self._pending = self._pending, None
+                self._wake.clear()
+            if job is None:
+                continue
+            t, rgb, depth, pose = job
+            t0 = time.perf_counter()
+            dets = self.det(rgb)
+            rows = frame_detections(rgb, depth, dets)
+            res = {"t": t, "pose": pose, "rows": rows, "ms": round(1000 * (time.perf_counter() - t0), 1)}
+            with self._lock:
+                self._done.append(res)

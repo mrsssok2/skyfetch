@@ -87,3 +87,36 @@ def test_image_conversion_with_row_padding_and_pose_history():
     for k in range(30):
         ph.add(k * 0.05, k * 0.1, 0.0, 1.0, 0.0)
     assert ph.at(1.2)[0] == pytest.approx(2.4) and ph.at(0.1) is None     # older than keep_s: gone
+
+
+def test_detector_worker_never_blocks_the_caller_and_keeps_only_the_newest_frame():
+    """S4b (INC-2026-12-21-03): tiled det_v32_s took up to 1.17 s per frame in the node's control thread; the offboard
+    setpoint stream had gaps up to 0.896 s (PX4 COM_OF_LOSS_T 1.0 s). The worker runs the detector in its own thread."""
+    import threading
+    import time
+    calls = []
+    release = threading.Event()
+
+    def slow_detector(rgb):
+        calls.append(int(rgb[0, 0, 0]))
+        release.wait(2.0)
+        return [Detection(7, "small_box", 0.9, (100, 100, 120, 120))]
+
+    w = P.DetectorWorker(slow_detector)
+    rgb = lambda k: np.full((240, 320, 3), k, np.uint8)        # noqa: E731
+    depth = np.full((240, 320), 1.5, np.float32)
+    t0 = time.perf_counter()
+    for k in range(5):                                         # submitted while the worker is busy on frame 0
+        w.submit(float(k), rgb(k), depth, (1.0, 1.0, 1.0, 0.0))
+    assert time.perf_counter() - t0 < 0.05                    # never blocks
+    time.sleep(0.05)
+    release.set()
+    deadline = time.time() + 3
+    out = []
+    while time.time() < deadline and len(out) < 2:
+        out += w.poll()
+        time.sleep(0.01)
+    w.stop()
+    assert calls == [0, 4]                                     # frames 1-3 were replaced by the newest (4)
+    assert [r["t"] for r in out] == [0.0, 4.0] and out[0]["pose"] == (1.0, 1.0, 1.0, 0.0)
+    assert out[0]["rows"][0]["name"] == "small_box" and out[0]["ms"] >= 0

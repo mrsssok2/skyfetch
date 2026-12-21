@@ -132,6 +132,12 @@ class MissionNode(Node):
             dc = self.cfg.get("detector", {})
             self.det = OnnxDetector(conf=float(dc.get("conf", 0.35)))
             self.det_tiling = bool(dc.get("tiling", False))
+            if self.det_tiling:
+                from skyfetch_core.tiling import detect_tiled
+                run = lambda rgb: detect_tiled(self.det, rgb)          # noqa: E731
+            else:
+                run = self.det
+            self.det_worker = perception.DetectorWorker(run)
             self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
         if self.overrides["yolo_detector"] or self.overrides["low_obstacle_layer"]:
             self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
@@ -187,33 +193,29 @@ class MissionNode(Node):
                 self.mission.on_depth(t, self.depth[1], pose)
 
     def run_detector(self) -> None:
-        """One camera frame through det_v32_s -> mission detections at the pose of the image time."""
-        if self.img is None or self.img[0] == self.img_done:
-            return
-        t, rgb = self.img
-        self.img_done = t
-        depth = self.depth[1] if self.depth is not None and abs(self.depth[0] - t) < 0.03 else None
-        pose = self.poses.at(t)
-        if pose is None or self.mission.f.state().landed:
-            return
-        t0 = time.perf_counter()
-        if self.det_tiling:
-            from skyfetch_core.tiling import detect_tiled
-            dets = detect_tiled(self.det, rgb)
-        else:
-            dets = self.det(rgb)
-        self.det_ms.append(round(1000 * (time.perf_counter() - t0), 1))
-        self.det_frames += 1
-        for r in perception.frame_detections(rgb, depth, dets):
-            self.mission.on_detection(r["name"], r["colour"], r["u"], r["v"], r["depth"], pose=pose)
-            est = None
-            if r["depth"]:
-                p = self.mission.cam.backproject(r["u"], r["v"], r["depth"], pose[:3], pose[3])
-                est = [round(p[0], 3), round(p[1], 3)]
-            if len(self.det_log) < 2000:
-                self.det_log.append({"t": round(t, 2), "name": r["name"], "colour": r["colour"],
-                                     "score": round(r["score"], 3), "est_xy": est,
-                                     "drone": [round(v, 3) for v in pose[:3]]})
+        """Hand the newest camera frame (+ depth, + the pose at its time) to the detector THREAD (never blocks:
+        INC-2026-12-21-03), then feed the finished frames to the mission here, in the control thread."""
+        if self.img is not None and self.img[0] != self.img_done and not self.mission.f.state().landed:
+            t, rgb = self.img
+            depth = self.depth[1] if self.depth is not None and abs(self.depth[0] - t) < 0.03 else None
+            pose = self.poses.at(t)
+            if pose is not None:
+                self.img_done = t
+                self.det_worker.submit(t, rgb, depth, pose)
+        for res in self.det_worker.poll():
+            t, pose = res["t"], res["pose"]
+            self.det_ms.append(res["ms"])
+            self.det_frames += 1
+            for r in res["rows"]:
+                self.mission.on_detection(r["name"], r["colour"], r["u"], r["v"], r["depth"], pose=pose)
+                est = None
+                if r["depth"]:
+                    p = self.mission.cam.backproject(r["u"], r["v"], r["depth"], pose[:3], pose[3])
+                    est = [round(p[0], 3), round(p[1], 3)]
+                if len(self.det_log) < 2000:
+                    self.det_log.append({"t": round(t, 2), "name": r["name"], "colour": r["colour"],
+                                         "score": round(r["score"], 3), "est_xy": est,
+                                         "drone": [round(v, 3) for v in pose[:3]]})
 
     def on_contacts(self, m):
         names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
