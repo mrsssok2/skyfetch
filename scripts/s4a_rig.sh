@@ -10,7 +10,7 @@ NAME=skyfetch_s4a_$$
 REPO=$(pwd)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s4a_rig" || exit 1
-out=results/s4/rig_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
+out=results/s4/rig${RIG_TAG:-}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
 cin=/home/ubuntu/skyfetch/$out
 WORLD=skyfetch_lab
 
@@ -63,7 +63,7 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/m
      /uav/camera/image@sensor_msgs/msg/Image[gz.msgs.Image /uav/camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
 set +e
-dx "cd /home/ubuntu/skyfetch && PYTHONPATH=/home/ubuntu/skyfetch:\$PYTHONPATH timeout 1800 python3 scripts/s4a_rig.py $cin" \
+dx "cd /home/ubuntu/skyfetch && PYTHONPATH=/home/ubuntu/skyfetch:\$PYTHONPATH timeout 7200 python3 scripts/s4a_rig.py $cin ${RIG_ARGS:-}" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e

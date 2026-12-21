@@ -83,19 +83,31 @@ def main():
     ap.add_argument("--rig", default="skyfetch_cam_rig")
     ap.add_argument("--n-random", type=int, default=40)
     ap.add_argument("--settle-s", type=float, default=0.25)
+    ap.add_argument("--heights", default="1.0", help="drone body heights, comma separated (S4 offline study: 1.0,0.8)")
+    ap.add_argument("--save-frames", action="store_true", help="save every RGB + depth frame (frames/*.npz)")
     args = ap.parse_args()
     os.makedirs(os.path.join(args.out, "samples"), exist_ok=True)
+    if args.save_frames:
+        os.makedirs(os.path.join(args.out, "frames"), exist_ok=True)
     c = load_yaml("mission.yaml")["camera"]
     cam = Camera(c["width"], c["height"], c["hfov_rad"], c["pitch_down_rad"], c["range_m"], tuple(c["mount_xyz"]))
     objs = E.objects(yaml.safe_load(open(args.objects))["objects"])
     truth = G.truth_grid()
-    vps = E.viewpoints(objs, truth, cam, n_random=args.n_random, seed=1)
+    base = E.viewpoints(objs, truth, cam, n_random=args.n_random, seed=1)
+    vps = []
+    for zh in [float(z) for z in args.heights.split(",")]:
+        vps += [dict(v, pos=(v["pos"][0], v["pos"][1], zh)) for v in base]
     det = OnnxDetector()
     rclpy.init()
     node = Rig()
     if not node.spin_until(lambda: node.img is not None and node.clock is not None, 60):
         print("no camera image / clock"); return 2
     recs, ms, n_samples, failed = [], [], 0, 0
+    # idle RTF (rig not moving): separates "the sim is slow" from "set_pose / the loop is slow" (run 1: RTF 0.065)
+    i0 = (time.time(), node.clock)
+    node.spin_until(lambda: False, 10.0)
+    idle_rtf = round((node.clock - i0[1]) / (time.time() - i0[0]), 3)
+    print(f"idle RTF {idle_rtf}", flush=True)
     rtf0 = (time.time(), node.clock)
     with open(os.path.join(args.out, "frames.jsonl"), "w") as fh:
         for k, vp in enumerate(vps):
@@ -115,6 +127,9 @@ def main():
             dets = det(rgb)
             ms.append(1000 * (time.perf_counter() - t0))
             rows = perception.frame_detections(rgb, depth, dets)
+            if args.save_frames:
+                np.savez_compressed(os.path.join(args.out, "frames", f"k{k:04d}.npz"), rgb=rgb, depth=depth,
+                                    pos=np.array([x, y, z]), yaw=np.array(yaw), aim=np.array(-1 if vp["aim"] is None else vp["aim"]))
             vis = E.visible(cam, objs, (x, y, z), yaw, truth)
             sc = E.score_frame(cam, objs, vis, rows, (x, y, z), yaw)
             recs.append(sc)
@@ -134,6 +149,8 @@ def main():
                         "p95": round(ms[int(0.95 * len(ms))], 1) if ms else None}
     node.spin_until(lambda: True, 0.2)
     s["rtf_mean"] = round((node.clock - rtf0[1]) / (time.time() - rtf0[0]), 3)
+    s["rtf_idle"] = idle_rtf
+    s["heights"] = args.heights
     s["viewpoints"] = len(vps)
     s["viewpoints_failed"] = failed
     json.dump(s, open(os.path.join(args.out, "summary.json"), "w"), indent=1)
