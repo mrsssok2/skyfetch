@@ -129,7 +129,9 @@ class MissionNode(Node):
         self.det_log, self.det_ms, self.det_frames = [], [], 0
         if self.overrides["yolo_detector"]:
             from skyfetch_core.detector import OnnxDetector
-            self.det = OnnxDetector()
+            dc = self.cfg.get("detector", {})
+            self.det = OnnxDetector(conf=float(dc.get("conf", 0.35)))
+            self.det_tiling = bool(dc.get("tiling", False))
             self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
         if self.overrides["yolo_detector"] or self.overrides["low_obstacle_layer"]:
             self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
@@ -195,7 +197,11 @@ class MissionNode(Node):
         if pose is None or self.mission.f.state().landed:
             return
         t0 = time.perf_counter()
-        dets = self.det(rgb)
+        if self.det_tiling:
+            from skyfetch_core.tiling import detect_tiled
+            dets = detect_tiled(self.det, rgb)
+        else:
+            dets = self.det(rgb)
         self.det_ms.append(round(1000 * (time.perf_counter() - t0), 1))
         self.det_frames += 1
         for r in perception.frame_detections(rgb, depth, dets):
@@ -206,7 +212,8 @@ class MissionNode(Node):
                 est = [round(p[0], 3), round(p[1], 3)]
             if len(self.det_log) < 2000:
                 self.det_log.append({"t": round(t, 2), "name": r["name"], "colour": r["colour"],
-                                     "score": round(r["score"], 3), "est_xy": est})
+                                     "score": round(r["score"], 3), "est_xy": est,
+                                     "drone": [round(v, 3) for v in pose[:3]]})
 
     def on_contacts(self, m):
         names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
@@ -361,7 +368,15 @@ class MissionNode(Node):
         if self.det is not None:
             ms = sorted(self.det_ms)
             r["detector"] = {"frames": self.det_frames, "ms_median": ms[len(ms) // 2] if ms else None,
-                             "ms_max": ms[-1] if ms else None, "detections": self.det_log}
+                             "ms_max": ms[-1] if ms else None, "tiling": self.det_tiling, "detections": self.det_log}
+        if m is not None and m.low is not None:
+            occ = m.low.occupied()
+            g = m.low.grid
+            r["low_obstacles"] = {"recorded": len(m.low.recorded()), "blocking": len(occ), "frames": m.low.frames,
+                                  "blocking_cells": [[round(g.to_world(k % g.w, k // g.w)[0], 2),
+                                                      round(g.to_world(k % g.w, k // g.w)[1], 2),
+                                                      round(m.low.height.get(k, 0.0), 3)] for k in occ][:400],
+                                  "last": m.low.last}
             if self.watch is not None and m is not None and m.target is not None:     # report only: truth vs estimate
                 tx, ty = self.watch.obj["x"], self.watch.obj["y"]
                 r["target"]["estimate_xy"] = [round(v, 3) for v in m.target.mean[:2]]

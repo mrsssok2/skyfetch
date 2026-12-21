@@ -17,6 +17,10 @@ out=results/s3/${MODE}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
 cin=/home/ubuntu/skyfetch/$out
 WORLD=skyfetch_lab
 UAV=x500_lidar_0
+# S4 (flags yolo_detector / low_obstacle_layer): the drone with lidar + RGB-D camera (sim/models/x500_skyfetch_lidar_cam)
+CAM=false; { [ "${YOLO:-false}" = true ] || [ "${LOW_OBST:-false}" = true ]; } && CAM=true
+UAV_SDF=/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar/model.sdf
+[ $CAM = true ] && UAV_SDF=/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar_cam/model.sdf
 PARAMS=$(python3 -c "import yaml; p=yaml.safe_load(open('config/px4_params.yaml'))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))")
 
 cleanup() {
@@ -31,7 +35,7 @@ docker run -d --name "$NAME" --init --memory 6g --network none \
   --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e GALLIUM_DRIVER=d3d12 -e MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA \
   -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
   -e ROS_DOMAIN_ID=7 -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e GZ_PARTITION=skyfetch_s3 \
-  -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/opt/px4/Tools/simulation/gz/models:/opt/px4/Tools/simulation/gz/worlds \
+  -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models:/opt/px4/Tools/simulation/gz/worlds \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
 echo "container $NAME started"
 scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
@@ -52,7 +56,7 @@ dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --h
 for i in $(seq 60); do dx "gz topic -l 2>/dev/null | grep -q /world/$WORLD/clock" && break; sleep 1; done
 echo "gz up after $(( $(date +%s) - t0 )) s"
 dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
-    --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar/model.sdf\" name: \"$UAV\" \
+    --req 'sdf_filename: \"$UAV_SDF\" name: \"$UAV\" \
     pose: {position: {x: 1, y: 1, z: 0.27}}'" > "$out/spawn_uav.txt" 2>&1 || { echo "uav spawn failed"; exit 4; }
 # optional dev target (user 2026-12-21): TARGET=class,color,x,y -> that object (sim/gen_target.py) standing in the
 # world, the mission ASKS for it, and the node's geometric camera sees its centre; pose read back into target_spawn.txt
@@ -66,6 +70,33 @@ if [ -n "${TARGET:-}" ]; then
   dx "gz model -m skyfetch_target -p" >> "$out/target_spawn.txt" 2>&1 || true
   echo "target $TARGET (z $T_Z) spawned:"; tail -6 "$out/target_spawn.txt"
   TARGET_ARGS="-p ask_class:=$T_CLS -p ask_color:=$T_COL -p target_class:=$T_CLS -p target_color:=$T_COL -p target_x:=$T_X -p target_y:=$T_Y"
+fi
+# S4b+ (user 2026-12-21): SCENARIO=<dev yaml> spawns every object of its first scenario with the gurdy3 models
+# (sim/models/objects) and asks for its target; the target pose goes to the node only for the report
+if [ -n "${SCENARIO:-}" ]; then
+  python3 - "$SCENARIO" > "$out/objects.tsv" <<'PY'
+import sys, yaml
+sc = yaml.safe_load(open(sys.argv[1]))["scenarios"][0]
+objs = ([sc["target"]] if sc.get("target") else []) + list(sc.get("distractors") or [])
+for o in objs:
+    m = "chair_brown" if o["class"] == "chair" else f"small_{o['class']}_{o['color']}"
+    print(f"obj_{o['class']}_{o['color'] or 'none'}\t/home/ubuntu/skyfetch/sim/models/objects/{m}/model.sdf\t{o['x']}\t{o['y']}\t{o.get('yaw_deg', 0) * 3.141592653589793 / 180}")
+a, t = sc["ask"], sc.get("target")
+args = f"-p ask_class:={a['class']} -p ask_color:={a.get('color') or ''}"
+if t:
+    args += f" -p target_class:={t['class']} -p target_color:={t['color']} -p target_x:={t['x']} -p target_y:={t['y']}"
+print("ARGS\t" + args)
+PY
+  cp "$SCENARIO" "$out/scenario.yaml"
+  while IFS=$'\t' read -r n f x y yaw; do
+    [ "$n" = ARGS ] && { TARGET_ARGS="$f"; continue; }
+    dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+        --req 'sdf_filename: \"$f\" name: \"$n\" pose: {position: {x: $x, y: $y, z: 0}, orientation: {z: $(python3 -c "import math;print(math.sin($yaw/2))"), w: $(python3 -c "import math;print(math.cos($yaw/2))")}}'" \
+        >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn $n failed"; exit 8; }
+  done < "$out/objects.tsv"
+  sleep 2
+  for n in $(grep -v '^ARGS' "$out/objects.tsv" | cut -f1); do echo "== $n"; dx "gz model -m $n -p" 2>&1 | grep -A2 Pose; done > "$out/object_poses.txt" || true
+  echo "scenario $SCENARIO: $(grep -vc '^ARGS' "$out/objects.tsv") objects spawned; $TARGET_ARGS"
 fi
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \
@@ -101,7 +132,9 @@ if [ "$MODE" = doorway ]; then
   rc=$?
   tail -1 "$out/run.log"
 else
-  dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan > $cin/bridge_scan.log 2>&1"
+  CAM_TOPICS=""
+  [ $CAM = true ] && CAM_TOPICS="/uav/camera/image@sensor_msgs/msg/Image[gz.msgs.Image /uav/camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image"
+  dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan $CAM_TOPICS > $cin/bridge_scan.log 2>&1"
   # flag slam_mapping_only (INC-2026-12-20-12): overlay = no scan matching, no loop closure (pose from EV = simulator)
   SLAM_OVERLAY=""
   if [ "${SLAM_MAPPING_ONLY:-false}" = true ]; then
@@ -135,7 +168,8 @@ else
     echo "slam_mapping_only requested but slam_toolbox does not report both off: not flying"; exit 7
   fi
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
-     -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false} -p door_passage_edges:=${DOOR_EDGES:-false} $TARGET_ARGS" \
+     -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false} -p door_passage_edges:=${DOOR_EDGES:-false} \
+     -p yolo_detector:=${YOLO:-false} -p low_obstacle_layer:=${LOW_OBST:-false} $TARGET_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?
   grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000

@@ -309,3 +309,8 @@ Each stage gets its own plan, approved by the user, before it is built.
     - S4b: the red mini_extinguisher is dropped -> target + 4 distractors.
     - **Arm: runs only at the 1 ms physics step** (R13 option 1, no code change): at 4 ms the arm joints chatter and never settle (INC-2026-12-21-02). Any run that uses the arm (S5 grasp, held-out fetch) uses 1 ms; the held-out mission therefore cannot run the arm part at 4 ms.
     - Grasp: no full gurdy3 port; a plan for a minimal top-down grasp without MoveIt (analytic IK / direct joint goals, contact grip) is shown before building.
+16. **After the S4 offline study** (user, 2026-12-21):
+    - Approved: 2x2 tiling for the detector (dev-tuned on the S4 rig frames: small_box 5/26 -> 25/26 at conf 0.35) and the low-obstacle blocking height 0.55 m (cruise altitude - gear 0.25 - margin 0.2; lower things are recorded, not blocking).
+    - **People avoidance never relies on the detector alone** (det_v32_s produced 2 false mannequin detections in 471 rig frames). The people rule (>= 1.5 m, never overhead) keeps its own input; a detector "mannequin" may only add caution, never remove it.
+    - S5a plan approved (minimal top-down grasp, no MoveIt).
+    - Next: S4b (drone mission with camera + detector + tiling, low-obstacle layer + four S3 flags, `tests/dev/s4b_dev_v1.yaml`), then S5a grasp dev runs (`tests/dev/s5a_dev_v1.yaml`, n = 5 per object per mode), stop at the gate; stop on any safety violation.

@@ -37,7 +37,8 @@ def test_run_script_adds_the_overlay_only_with_the_flag():
 
 def test_run_script_env_defaults_equal_the_flag_defaults():
     for env, flag in (("DOOR_ALIGN", "door_align_crossing"), ("SURFACE_CLEAR", "surface_clearance_planning"),
-                      ("SLAM_MAPPING_ONLY", "slam_mapping_only"), ("DOOR_EDGES", "door_passage_edges")):
+                      ("SLAM_MAPPING_ONLY", "slam_mapping_only"), ("DOOR_EDGES", "door_passage_edges"),
+                      ("YOLO", "yolo_detector"), ("LOW_OBST", "low_obstacle_layer")):
         defaults = set(re.findall(r"\$\{" + env + r":-(\w+)\}", RUN))
         assert defaults == {str(FLAGS[flag]).lower()}, (env, defaults, FLAGS[flag])
 

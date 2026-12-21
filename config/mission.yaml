@@ -48,6 +48,9 @@ camera:
   range_m: 4.0
   rate_hz: 2
   mount_xyz: [0.12, 0.0, 0.05]   # camera optical centre in the drone body frame (FLU), = sim/models/x500_skyfetch_cam camera_link pose (S4 A3)
+detector:                      # flag yolo_detector (S4): det_v32_s via onnxruntime, our decoder
+  conf: 0.35
+  tiling: true                 # 2x2 tiling (user-approved 2026-12-21, dev-tuned on the S4 rig frames: small_box 5/26 -> 25/26)
 locator:
   confirm_hits: 3
   cluster_m: 0.3
