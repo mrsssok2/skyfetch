@@ -5,7 +5,7 @@ import math
 import random
 import time
 
-from skyfetch_core import frames, geocam
+from skyfetch_core import depth_sim, frames, geocam
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.config import load_yaml, safety as load_safety
@@ -31,6 +31,8 @@ class MockSim:
         self.truth_occ = [v == G.OCC for v in self.truth.cells]
         self.map = self.truth.copy() if known_map else G.Grid(self.truth.w, self.truth.h, self.truth.res, self.truth.origin)
         self.objects = [dict(o) for o in objects]
+        self.extra_obstacles: list = []           # large objects only the depth camera can see (tests)
+        self.depth_boxes = None
         self.start_xy = [(o["x"], o["y"]) for o in self.objects]
         self.people = [tuple(mannequin)] if mannequin else []
         self.safety = SafetyFilter(self.scfg)
@@ -62,6 +64,11 @@ class MockSim:
         m = self.mission
         m.on_camera()
         pos, yaw = (st.x, st.y, st.z), self.flight.heading_enu()
+        if m.low is not None and not st.landed:                  # flag low_obstacle_layer: the depth camera (MOCK)
+            if self.depth_boxes is None:
+                self.depth_boxes = depth_sim.wall_boxes() + [b for o in self.objects + self.extra_obstacles
+                                                             for b in depth_sim.object_boxes(o)]
+            m.on_depth(self.t, depth_sim.render(m.cam, pos, yaw, self.depth_boxes, stride=4), (st.x, st.y, st.z, yaw))
         for i, o in enumerate(self.objects):
             if i == self.ugv.carrying:
                 continue

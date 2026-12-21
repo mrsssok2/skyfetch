@@ -35,6 +35,10 @@ class Mission:
         self.door_align = flag("door_align_crossing", overrides)
         self.surface_clear = flag("surface_clearance_planning", overrides)
         self.door_edges = flag("door_passage_edges", overrides)   # doors = passage edges (INC-2026-12-20-13)
+        self.low = None                           # flag low_obstacle_layer: depth-camera obstacles below the lidar plane
+        if flag("low_obstacle_layer", overrides):
+            from skyfetch_core.low_obstacles import LowObstacleLayer
+            self.low = LowObstacleLayer(grid, dict(cfg["uav"], cruise_alt_m=cfg["uav"]["cruise_alt_m"]))
         self._doors_cache = (None, [])
         self.unreached_rooms: list = []
         self._confirm_deferred = False            # a confirmation waited for a door crossing to end (logged once)
@@ -97,6 +101,22 @@ class Mission:
             d.append((self.ugv_xy[0], self.ugv_xy[1], self.s.ugv_m + self.margin))
         return d
 
+    def on_depth(self, t: float, depth, pose) -> None:
+        """Depth image taken at pose (x, y, z, yaw) -> the low-obstacle layer (flag low_obstacle_layer)."""
+        if self.low is not None:
+            self.low.update(t, depth, self.cam, pose, lidar_map=self.map)
+
+    def planning_map(self):
+        """The lidar map, plus the low obstacles as occupied cells (flag low_obstacle_layer)."""
+        occ = self.low.occupied() if self.low is not None else []
+        if not occ:
+            return self.map
+        g = G.Grid(self.map.w, self.map.h, self.map.res, self.map.origin)
+        g.cells = list(self.map.cells)
+        for k in occ:
+            g.cells[k] = G.OCC
+        return g
+
     def blocked(self, extra=()):
         r = self.cfg["uav"].get("door_closed_radius_m", 0.7)
         closed = [(c[0], c[1], r) for c in list(self.closed_doors) + list(extra)]
@@ -104,9 +124,9 @@ class Mission:
             u = self.cfg["uav"]
             # with door edges NO throat carving: open space keeps the full surface clearance everywhere (option c)
             narrow = 0.0 if self.door_edges else u["door_narrow_m"]
-            return G.blocked_mask_surface(self.map, u["wall_surface_clearance_m"], self.clear, narrow,
+            return G.blocked_mask_surface(self.planning_map(), u["wall_surface_clearance_m"], self.clear, narrow,
                                           True, self._discs() + closed)
-        return G.blocked_mask(self.map, self.clear, True, self._discs() + closed)
+        return G.blocked_mask(self.planning_map(), self.clear, True, self._discs() + closed)
 
     def _explore_goal(self, xy):
         if self.door_edges:
@@ -142,8 +162,9 @@ class Mission:
     def door_graph(self, extra=()):
         """(open-space mask with the door throats blocked, door edges) - flag door_passage_edges."""
         doors = self.doors()
-        mask = open_space_mask(self.map, self.blocked(extra), doors)
-        ps = portals(self.map, mask, doors, self.cfg["uav"], closed=list(self.closed_doors) + list(extra))
+        pm = self.planning_map()
+        mask = open_space_mask(pm, self.blocked(extra), doors)
+        ps = portals(pm, mask, doors, self.cfg["uav"], closed=list(self.closed_doors) + list(extra))
         return mask, ps
 
     def _fly_to(self, xy, z=None, yaw=None) -> bool:

@@ -63,9 +63,10 @@ class MissionNode(Node):
         self.declare_parameter("surface_clearance_planning", False)
         self.declare_parameter("door_passage_edges", False)
         self.declare_parameter("yolo_detector", False)
+        self.declare_parameter("low_obstacle_layer", False)
         self.overrides = {k: bool(self.get_parameter(k).value)
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
-                                    "yolo_detector")}
+                                    "yolo_detector", "low_obstacle_layer")}
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
         self.scfg = load_safety()
@@ -130,6 +131,7 @@ class MissionNode(Node):
             from skyfetch_core.detector import OnnxDetector
             self.det = OnnxDetector()
             self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
+        if self.overrides["yolo_detector"] or self.overrides["low_obstacle_layer"]:
             self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
         self.create_timer(self.dt, self.tick)
         self.create_timer(1.0 / self.cfg["camera"]["rate_hz"], self.on_camera_timer)
@@ -177,6 +179,10 @@ class MissionNode(Node):
     def on_depth(self, m: Image):
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
         self.depth = (t, perception.image_depth(m.height, m.width, m.step, m.encoding, m.data))
+        if self.mission is not None and self.mission.low is not None and not self.mission.f.state().landed:
+            pose = self.poses.at(t)                       # flag low_obstacle_layer: (x, y, z, yaw) at the image time
+            if pose is not None:
+                self.mission.on_depth(t, self.depth[1], pose)
 
     def run_detector(self) -> None:
         """One camera frame through det_v32_s -> mission detections at the pose of the image time."""

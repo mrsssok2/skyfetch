@@ -7,6 +7,11 @@ uav:
   wall_clearance_m: 0.45       # planner clearance from occupied cell centres (x500 half-span 0.38 m + margin); with surface_clearance_planning: door throats only
   search_room_inset_m: 0.5     # search completeness (INC-2026-12-20-15): room interior = room minus this border (= geofence margin)
   search_room_min_seen_frac: 0.90  # every room interior camera-seen >= this AND no frontier cell inside the geofence, else SEARCH_INCOMPLETE (never NOT_FOUND). Mock dev complete searches: >= 0.969 per room
+  low_obstacle_gear_m: 0.25    # flag low_obstacle_layer: the x500's lowest point (landing gear) below base_link (spawned standing at z 0.27)
+  low_obstacle_min_h_m: 0.03   # depth points this far above the fitted floor and up to the lidar plane are obstacles (cf. gurdy3 low_obstacles min_h 0.025)
+  low_obstacle_lidar_above_m: 0.15   # lidar plane above base_link (x500_skyfetch_lidar lidar_link): the upper end of the layer
+  low_obstacle_min_hits: 2     # frames that must see a cell before it blocks planning
+  low_obstacle_margin_m: 0.2   # a recorded cell BLOCKS planning only if what was seen there is taller than cruise_alt_m - low_obstacle_gear_m - this (0.55 m): the drone passes above lower things (mock: a 5 cm box blocked a door exit)
   start_escape_max_m: 0.3      # flag door_passage_edges: a start inside the clearance band (tracking / LOOK-turn drift) first moves straight to the nearest passable cell within this, never through a wall cell (explore run 7: 0.111 m, INC-2026-12-20-14)
   wall_surface_clearance_m: 0.53  # flag surface_clearance_planning: from the wall SURFACE (occupied cell edges) = 0.38 half-span + 0.15 tracking margin (cross-track p99, explore run 3 ulog, n = 3037; max 0.216)
   obstacle_guard_m: 0.40       # carrot never closer than this to a known occupied cell centre
