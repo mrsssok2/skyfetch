@@ -1,0 +1,71 @@
+"""One camera frame -> detections for the mission (S4 A3, flag yolo_detector; user-approved S4 plan 2026-12-21).
+
+For every detector box: the colour (skyfetch_core.colour, small objects only), the box centre (u, v) and the median
+depth of the valid depth pixels in the central part of the box (None when there is none: the mission then falls back
+to the floor plane). Pure numpy; the detector is passed in (skyfetch_core.detector.OnnxDetector in the node).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from skyfetch_core import colour
+from skyfetch_core import world_spec as W
+
+CORE = 0.5            # depth from the central half of the box (edges see the floor behind small objects)
+
+
+def box_depth(depth: np.ndarray, box, near: float = 0.1, far: float = 4.0):
+    x1, y1, x2, y2 = box
+    cx, cy, hw, hh = (x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) * CORE / 2, (y2 - y1) * CORE / 2
+    h, w = depth.shape[:2]
+    a, b = int(max(0, np.floor(cy - hh))), int(min(h, np.ceil(cy + hh)))
+    c, d = int(max(0, np.floor(cx - hw))), int(min(w, np.ceil(cx + hw)))
+    z = depth[a:max(b, a + 1), c:max(d, c + 1)].astype(np.float64).ravel()
+    z = z[np.isfinite(z) & (z >= near) & (z <= far)]
+    return float(np.median(z)) if z.size else None
+
+
+def frame_detections(rgb: np.ndarray, depth: np.ndarray | None, dets: list, far: float = 4.0) -> list:
+    out = []
+    for d in dets:
+        col = colour.classify(rgb, d.box, d.name)[0] if d.name in W.SMALL else None
+        u, v = d.centre
+        out.append({"name": d.name, "colour": col, "u": u, "v": v, "score": d.score, "box": d.box,
+                    "depth": None if depth is None else box_depth(depth, d.box, far=far)})
+    return out
+
+
+def image_rgb(height: int, width: int, step: int, encoding: str, data) -> np.ndarray:
+    """sensor_msgs/Image fields -> HxWx3 uint8 RGB (no cv_bridge). rgb8 / bgr8 / r8g8b8."""
+    a = np.frombuffer(bytes(data), np.uint8).reshape(height, step)[:, :width * 3].reshape(height, width, 3)
+    enc = encoding.lower()
+    if enc in ("bgr8",):
+        a = a[..., ::-1]
+    elif enc not in ("rgb8", "r8g8b8"):
+        raise ValueError(f"unsupported image encoding {encoding}")
+    return np.ascontiguousarray(a)
+
+
+def image_depth(height: int, width: int, step: int, encoding: str, data) -> np.ndarray:
+    """sensor_msgs/Image 32FC1 -> HxW float32 metres."""
+    if encoding.upper() != "32FC1":
+        raise ValueError(f"unsupported depth encoding {encoding}")
+    return np.frombuffer(bytes(data), np.uint8).reshape(height, step)[:, :width * 4].copy().view(np.float32).reshape(height, width)
+
+
+class PoseHistory:
+    """(t, x, y, z, yaw) of the drone (PX4 estimate), to place a detection at the time its image was taken."""
+
+    def __init__(self, keep_s: float = 3.0):
+        self.keep_s, self.rows = keep_s, []
+
+    def add(self, t, x, y, z, yaw) -> None:
+        self.rows.append((t, x, y, z, yaw))
+        while self.rows and self.rows[0][0] < t - self.keep_s:
+            self.rows.pop(0)
+
+    def at(self, t: float, max_dt: float = 0.1):
+        if not self.rows:
+            return None
+        r = min(self.rows, key=lambda q: abs(q[0] - t))
+        return r[1:] if abs(r[0] - t) <= max_dt else None

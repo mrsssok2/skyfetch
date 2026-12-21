@@ -44,7 +44,8 @@ class Mission:
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
         self.margin = u["keepout_margin_m"]
         c = cfg["camera"]
-        self.cam = Camera(c["width"], c["height"], c["hfov_rad"], c["pitch_down_rad"], c["range_m"])
+        self.cam = Camera(c["width"], c["height"], c["hfov_rad"], c["pitch_down_rad"], c["range_m"],
+                          tuple(c.get("mount_xyz", (0.0, 0.0, 0.0))))
         e = cfg["explorer"]
         self.explorer = Explorer(self.cam, self.alt, e["lattice_m"], e["headings"], e["min_gain_cells"])
         self.tracker = TargetTracker(cfg["locator"]["confirm_hits"], cfg["locator"]["cluster_m"])
@@ -231,9 +232,13 @@ class Mission:
         if not st.landed:
             self.seen |= footprint_cells(self.map, self.cam, st.x, st.y, st.z, self.f.heading_enu())
 
-    def on_detection(self, cls: str, color, u: float, v: float, depth: float | None) -> None:
-        st = self.f.state()
-        pos, yaw = (st.x, st.y, st.z), self.f.heading_enu()
+    def on_detection(self, cls: str, color, u: float, v: float, depth: float | None, pose=None) -> None:
+        """pose = (x, y, z, yaw) of the drone when the image was taken (S4: up to 0.2 s before now); None = now."""
+        if pose is None:
+            st = self.f.state()
+            pos, yaw = (st.x, st.y, st.z), self.f.heading_enu()
+        else:
+            pos, yaw = tuple(pose[:3]), pose[3]
         p = self.cam.backproject(u, v, depth, pos, yaw) if depth else self.cam.floor_hit(u, v, pos, yaw)
         if p is not None:
             self.tracker.add(cls, color, p)

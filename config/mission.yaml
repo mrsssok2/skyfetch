@@ -42,6 +42,7 @@ camera:
   pitch_down_rad: 0.6
   range_m: 4.0
   rate_hz: 2
+  mount_xyz: [0.12, 0.0, 0.05]   # camera optical centre in the drone body frame (FLU), = sim/models/x500_skyfetch_cam camera_link pose (S4 A3)
 locator:
   confirm_hits: 3
   cluster_m: 0.3

@@ -169,5 +169,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
   - Touchdown 0.250 m/s = MPC_LAND_SPEED (watch item, 0.3 m/s limit unchanged).
 - 2026-12-21 user rule: for every S4+ dev run the USER chooses the dev object positions; ask for them when needed. Retraining only on Vast, only with the user's OK for the cost.
 
+- 2026-12-21 S4 A1-A6 built (host + container checks, NOT flown): `skyfetch_core/detector.py` (gurdy3 copy), `colour.py` (hue vote per class), `perception.py` (box depth, image conversion, pose at image time), camera mount offset 0.12/0.05 m in the mission camera model, flag `yolo_detector` (default OFF) in mission_node, models `x500_skyfetch_lidar_cam` + `skyfetch_cam_rig`, gurdy3 object models + chair (provenance). Base image already has onnxruntime 1.20.1: 34.3 ms/frame median in the container (n=50), 148 MB; no derived image needed. 201 host tests.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

@@ -24,6 +24,7 @@ class Camera:
     hfov: float = 1.047
     pitch_down: float = 0.6        # rad below the horizon
     range_m: float = 4.0
+    mount: tuple = (0.0, 0.0, 0.0)  # optical centre in the body frame (FLU), metres (S4: 0.12, 0, 0.05)
 
     @property
     def fx(self) -> float:
@@ -39,8 +40,16 @@ class Camera:
         r_yaw = [[c, -s, 0], [s, c, 0], [0, 0, 1]]
         return _mat_mul(r_yaw, _mat_mul(r_pitch, r_b_o))
 
+    def mounted(self, body_pos, yaw: float):
+        """Optical centre in the map for a drone body at body_pos with ENU yaw."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        mx, my, mz = self.mount
+        return (body_pos[0] + c * mx - s * my, body_pos[1] + s * mx + c * my, body_pos[2] + mz)
+
     def project(self, point, cam_pos, yaw: float):
-        """Map point -> (u, v, depth) or None if behind / outside the image / beyond range."""
+        """Map point -> (u, v, depth) or None if behind / outside the image / beyond range. cam_pos = the drone body
+        position (the mount offset is applied here)."""
+        cam_pos = self.mounted(cam_pos, yaw)
         r = _transpose(self.rotation(yaw))
         d = (point[0] - cam_pos[0], point[1] - cam_pos[1], point[2] - cam_pos[2])
         x, y, z = _mat_vec(r, d)
@@ -57,12 +66,14 @@ class Camera:
         return _mat_vec(self.rotation(yaw), ((u - self.width / 2) / f, (v - self.height / 2) / f, 1.0))
 
     def backproject(self, u: float, v: float, depth: float, cam_pos, yaw: float):
-        """(u, v, depth along the optical axis) -> map point."""
+        """(u, v, depth along the optical axis) -> map point. cam_pos = the drone body position."""
+        cam_pos = self.mounted(cam_pos, yaw)
         d = self.ray(u, v, yaw)
         return (cam_pos[0] + d[0] * depth, cam_pos[1] + d[1] * depth, cam_pos[2] + d[2] * depth)
 
     def floor_hit(self, u: float, v: float, cam_pos, yaw: float, floor_z: float = 0.0):
-        """Fallback without depth: intersect the pixel ray with the floor plane."""
+        """Fallback without depth: intersect the pixel ray with the floor plane. cam_pos = the drone body position."""
+        cam_pos = self.mounted(cam_pos, yaw)
         d = self.ray(u, v, yaw)
         if d[2] >= -1e-6:
             return None

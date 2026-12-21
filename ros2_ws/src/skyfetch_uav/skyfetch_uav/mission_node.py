@@ -22,14 +22,14 @@ import rclpy
 import rclpy.time
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import Image, LaserScan
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ros_gz_interfaces.msg import Contacts
 from rosgraph_msgs.msg import Clock
 from tf2_ros import Buffer, StaticTransformBroadcaster, TransformBroadcaster, TransformListener
 
-from skyfetch_core import geocam
+from skyfetch_core import geocam, perception
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
 from skyfetch_core.config import load_yaml, safety as load_safety
@@ -62,8 +62,10 @@ class MissionNode(Node):
         self.declare_parameter("door_align_crossing", False)
         self.declare_parameter("surface_clearance_planning", False)
         self.declare_parameter("door_passage_edges", False)
+        self.declare_parameter("yolo_detector", False)
         self.overrides = {k: bool(self.get_parameter(k).value)
-                          for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges")}
+                          for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
+                                    "yolo_detector")}
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
         self.scfg = load_safety()
@@ -118,6 +120,17 @@ class MissionNode(Node):
         self.create_subscription(Odometry, "/uav/gt_odom", self.on_gt, 20)
         self.create_subscription(Clock, "/clock", self.on_clock, 10)
         self.create_subscription(Contacts, "/skyfetch_lab/wall_contacts", self.on_contacts, 50)
+        # flag yolo_detector (S4): the real RGB-D camera + det_v32_s instead of the geometric camera
+        self.det = None
+        self.img = self.depth = None
+        self.img_done = None
+        self.poses = perception.PoseHistory()
+        self.det_log, self.det_ms, self.det_frames = [], [], 0
+        if self.overrides["yolo_detector"]:
+            from skyfetch_core.detector import OnnxDetector
+            self.det = OnnxDetector()
+            self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
+            self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
         self.create_timer(self.dt, self.tick)
         self.create_timer(1.0 / self.cfg["camera"]["rate_hz"], self.on_camera_timer)
 
@@ -157,6 +170,38 @@ class MissionNode(Node):
         q = m.pose.pose.orientation
         self.gt_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
+    def on_image(self, m: Image):
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        self.img = (t, perception.image_rgb(m.height, m.width, m.step, m.encoding, m.data))
+
+    def on_depth(self, m: Image):
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        self.depth = (t, perception.image_depth(m.height, m.width, m.step, m.encoding, m.data))
+
+    def run_detector(self) -> None:
+        """One camera frame through det_v32_s -> mission detections at the pose of the image time."""
+        if self.img is None or self.img[0] == self.img_done:
+            return
+        t, rgb = self.img
+        self.img_done = t
+        depth = self.depth[1] if self.depth is not None and abs(self.depth[0] - t) < 0.03 else None
+        pose = self.poses.at(t)
+        if pose is None or self.mission.f.state().landed:
+            return
+        t0 = time.perf_counter()
+        dets = self.det(rgb)
+        self.det_ms.append(round(1000 * (time.perf_counter() - t0), 1))
+        self.det_frames += 1
+        for r in perception.frame_detections(rgb, depth, dets):
+            self.mission.on_detection(r["name"], r["colour"], r["u"], r["v"], r["depth"], pose=pose)
+            est = None
+            if r["depth"]:
+                p = self.mission.cam.backproject(r["u"], r["v"], r["depth"], pose[:3], pose[3])
+                est = [round(p[0], 3), round(p[1], 3)]
+            if len(self.det_log) < 2000:
+                self.det_log.append({"t": round(t, 2), "name": r["name"], "colour": r["colour"],
+                                     "score": round(r["score"], 3), "est_xy": est})
+
     def on_contacts(self, m):
         names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
         if names:
@@ -166,7 +211,9 @@ class MissionNode(Node):
         if self.mission is not None and self.mission.state not in ("IDLE", "DONE"):
             self.mission.on_camera()
             st = self.mission.f.state()
-            if self.watch is not None and self.gt is not None and self.gt_yaw is not None and not st.landed:
+            if self.det is not None:
+                self.run_detector()
+            elif self.watch is not None and self.gt is not None and self.gt_yaw is not None and not st.landed:
                 # the image is formed from where the drone REALLY is; the mission locates with its PX4 pose
                 self.watch.frame(self.now(), self.mission, self.gt[1:], self.gt_yaw)
 
@@ -207,6 +254,9 @@ class MissionNode(Node):
     def tick(self):
         t = self.now()
         self.record_slam(t)
+        if self.mission is not None:
+            st = self.mission.f.state()
+            self.poses.add(t, st.x, st.y, st.z, self.mission.f.heading_enu())
         if time.time() - self.wall0 > self.get_parameter("wall_timeout_s").value:
             self.finish("wall timeout")
             return
@@ -302,6 +352,14 @@ class MissionNode(Node):
                      for k, g in (("mission_0.1", self.grid), ("doors_0.05", self.fine))}
         r["slam_diag"] = {"summary": self.diag.summary(), "tf": self.diag.tf, "maps": self.diag.maps}
         r["target"] = None if self.watch is None or m is None else self.watch.summary(m)
+        if self.det is not None:
+            ms = sorted(self.det_ms)
+            r["detector"] = {"frames": self.det_frames, "ms_median": ms[len(ms) // 2] if ms else None,
+                             "ms_max": ms[-1] if ms else None, "detections": self.det_log}
+            if self.watch is not None and m is not None and m.target is not None:     # report only: truth vs estimate
+                tx, ty = self.watch.obj["x"], self.watch.obj["y"]
+                r["target"]["estimate_xy"] = [round(v, 3) for v in m.target.mean[:2]]
+                r["target"]["error_m"] = round(math.hypot(m.target.mean[0] - tx, m.target.mean[1] - ty), 3)
         r["contact_msgs_total"] = len(self.contacts)
         r["contacts"] = self.contacts[:100]
         if self.gt is not None:

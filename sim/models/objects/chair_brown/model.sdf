@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!-- Chair (large, not pickable): part list copied from gurdy3 vision/objects.py parts("chair") @ 10c0ea8
+     (self-made procedural model, MIT with gurdy3; docs/provenance.md). Variant: rgb (0.35, 0.22, 0.10), the first
+     colour of gurdy3's chair list (the user chose position, not colour). Back top 0.925 m. Static. -->
+<sdf version="1.9">
+  <model name="chair_brown">
+    <static>true</static>
+    <link name="link">
+        <collision name="c0"><pose>0 0 0.45 0 0 0</pose><geometry><box><size>0.42 0.42 0.04</size></box></geometry></collision>
+        <visual name="v0"><pose>0 0 0.45 0 0 0</pose><geometry><box><size>0.42 0.42 0.04</size></box></geometry><material><ambient>0.350 0.220 0.100 1</ambient><diffuse>0.350 0.220 0.100 1</diffuse></material></visual>
+        <collision name="c1"><pose>-0.19 0 0.7 0 0 0</pose><geometry><box><size>0.04 0.42 0.45</size></box></geometry></collision>
+        <visual name="v1"><pose>-0.19 0 0.7 0 0 0</pose><geometry><box><size>0.04 0.42 0.45</size></box></geometry><material><ambient>0.350 0.220 0.100 1</ambient><diffuse>0.350 0.220 0.100 1</diffuse></material></visual>
+        <collision name="c2"><pose>-0.19 -0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry></collision>
+        <visual name="v2"><pose>-0.19 -0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry><material><ambient>0.280 0.176 0.080 1</ambient><diffuse>0.280 0.176 0.080 1</diffuse></material></visual>
+        <collision name="c3"><pose>-0.19 0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry></collision>
+        <visual name="v3"><pose>-0.19 0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry><material><ambient>0.280 0.176 0.080 1</ambient><diffuse>0.280 0.176 0.080 1</diffuse></material></visual>
+        <collision name="c4"><pose>0.19 -0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry></collision>
+        <visual name="v4"><pose>0.19 -0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry><material><ambient>0.280 0.176 0.080 1</ambient><diffuse>0.280 0.176 0.080 1</diffuse></material></visual>
+        <collision name="c5"><pose>0.19 0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry></collision>
+        <visual name="v5"><pose>0.19 0.19 0.215 0 0 0</pose><geometry><box><size>0.04 0.04 0.43</size></box></geometry><material><ambient>0.280 0.176 0.080 1</ambient><diffuse>0.280 0.176 0.080 1</diffuse></material></visual>
+    </link>
+  </model>
+</sdf>

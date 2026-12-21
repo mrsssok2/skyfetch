@@ -1,0 +1,14 @@
+# S4 dev objects: positions CHOSEN BY THE USER (2026-12-21; CLAUDE.md: the user chooses every S4+ dev position).
+# Placement checker (skyfetch_core.heldout_check): every rule passes; as one mission scenario it has 5 distractors,
+# one more than the held-out brief's 0-4 (to be decided before S4b). yaw 0 for all (not given).
+suite: s4_dev_v1
+world: skyfetch_lab
+objects:                     # S4a rig: all of them
+  - {class: small_box, color: purple, x: 5.3, y: 2.9, yaw_deg: 0}
+  - {class: mini_extinguisher, color: red, x: 7.2, y: 3.2, yaw_deg: 0}
+  - {class: can, color: yellow, x: 2.8, y: 2.6, yaw_deg: 0}
+  - {class: mini_cone, color: lime, x: 6.8, y: 5.0, yaw_deg: 0}
+  - {class: mini_toolbox, color: red, x: 2.8, y: 5.2, yaw_deg: 0}
+  - {class: chair, color: null, x: 3.2, y: 4.9, yaw_deg: 0}     # large distractor
+s4b_ask: {class: small_box, color: purple}                        # S4b mission: the others stay as distractors
+grasp_test: [can/yellow, mini_extinguisher/red]                    # Part B
