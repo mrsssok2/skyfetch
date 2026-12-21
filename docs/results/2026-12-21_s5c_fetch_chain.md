@@ -226,3 +226,15 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
   hypothesis (not confirmed: per-query times were not logged): the robot and object poses come from two separate
   `gz model -p` calls, one slow, while the robot walks (0.08 m/s x 4 s ~ 0.3 m). Now each sample records the sim time
   spent on the pair (`pair_dt`); samples > 0.25 s are dropped from max_slip and counted (report only).
+
+### 5.13 S7 readiness: mini_cone grasp check (`results/s5a/grasp_servo_s5c_mini_cone_v1_20261221T165756`; GAZEBO rig, 1 ms)
+- Grasp height 0.065 m (rule: finger tips >= 5 mm above the 6 cm-wide lower step at 0.039 m; ours would grip only the
+  2 cm tip, gurdy3's 0.05 is a side grasp); zone (-0.2575, 0); view pose [0, 2.15, -2.2, -1.2, 0] from the synthetic
+  search (21 passing poses on a diagonal band; max estimate error 2.7 mm). User position lime (6.8, 5.0).
+- **2 cm: 5/5, 7 cm: 5/5, 0 knocked**; servo estimate 2.3-3.7 mm from the truth, 0-2 steps. RTF 0.589, WSL 2752 MB,
+  container 595 MiB, 488 s wall; host: CPU max 61.1 %, no VM pause, only our container.
+- The cone rises only 0.033 m for the 0.05 m lift in all 10 tries (can / extinguisher 0.044-0.048, small_box 0.050):
+  it slides ~1.5 cm down in the grip and then holds. Not run: a carry walk with the cone (slip in the walk unknown).
+- mini_toolbox: NOT run. Its grasp is on a 2 cm handle along its 12 cm axis; our fingers close along base y and the
+  robot does not know the toolbox yaw (no ground truth allowed): needs a wrist-camera yaw estimate + gripper / body
+  yaw alignment first (user decision).
