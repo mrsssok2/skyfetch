@@ -203,7 +203,7 @@ def main():
     res["fingers_end"] = port.fingers()
     res["walk_rows"] = port.walk_rows
     from skyfetch_core.s5c_report import door_crossings          # ground truth, report only
-    res["door_crossings"] = {"door_mode": door_on,
+    res["door_crossings"] = {"door_mode": flags["ugv_door_crossing"],
                              "teleport": door_crossings([p[:2] for p in port.poses]),
                              "walk": door_crossings([(r_["x"], r_["y"]) for r_ in (port.walk_rows or [])])}
     json.dump(res, open(os.path.join(out, "hexapod.json"), "w"), indent=1, default=str)

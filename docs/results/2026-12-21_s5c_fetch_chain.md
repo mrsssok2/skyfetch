@@ -442,3 +442,33 @@ abort**, 0.973-0.991 m net, mean speed 0.058-0.074 m/s (<= 0.08 limit), end erro
   after the grasp. In the full chain a held cone would be reported as dropped (FAILED_DROPPED, no false FETCHED claim).
   Not retuned (needs a class-specific rule; user's decision).
 - Host: WSL peak 2833 MB, container 697 MB, CPU busy max 54.5 %.
+
+### 5.21 Toolbox re-view, robot-part mask (INC-2026-12-21-12), class-specific held check (user decisions 1-2, 2026-12-21)
+**Re-view (host):** the servo view is already about as high as the arm can look at the zone (camera <= 0.267 m
+above the floor), so no fixed higher pose exists; the re-view aims the wrist camera at the object the servo measured
+(`config/review_poses.json`, 6342 reachable poses; highest pose aimed within 2 cm). Host model (wrist_sim): 204/204 uncut,
+<= 0.26 deg. Tests first (`tests/test_toolbox_review.py`: a partial view never passes, whatever its confidence).
+
+**Gazebo, 7 cm, n=5 (run 195726): 3/5, 2 refusals (C0, C3), 0 knocked.** Both refused tries re-viewed (arm reached
+the pose within 2 mm) and were still "partial", with larger errors (13.5 / 31.2 deg). Diagnostic rerun with saved
+frames (run 200432): the same 3/5, same tries.
+**Root cause (INC-2026-12-21-12, from the saved frames):** the toolbox was fully inside every image. The gripper
+finger (bottom corners of every wrist frame) and, in the re-views, a hexapod leg were 8.0-9.5 cm from the toolbox at
+0.086-0.125 m height, inside gurdy3's object radius (9.5 cm) and handle layer (>= 0.08 m): they touched the border
+(false partial) and pulled the axis. Only when the servo left the object ~3.5 cm to the side (ALIGNED_ARM) did a
+finger enter the radius. The host renderer draws no robot parts, which is why it predicted 204/204. This was also the
+cause of B3's 14.75 deg error in run 190519.
+**Fix:** blank raised points that cannot be on the toolbox (> 6 cm from the measured object at handle height,
+> 7.5 cm for any raised point) before gurdy3's estimate (copy unchanged). Saved frames: 0.01-0.09 deg, all uncut
+(were 2.85-30.96 deg in the 4 refused views); verified on the frames it was diagnosed on, so a fresh run followed.
+**Fresh Gazebo check after the fix (run 201659), 7 cm, n=5: 5/5, 0 knocked**, yaw error 0.00-0.08 deg, all read at
+the first view (the re-view path was NOT exercised in Gazebo), servo 1.0-2.3 mm, lifted 0.050 m. WSL peak 2773 MB,
+container 594 MB. Not re-run: the 2 cm set (5/5 before the fix).
+
+**Held check per class** (flag `held_check_per_class`, default OFF; `tests/test_held_check_per_class.py`): fingers
+within 3 mm of the object's half-width at the grasp height (can 0.033, mini_extinguisher 0.025, small_box 0.025,
+mini_cone 0.0205, mini_toolbox 0.010; held frames matched within 0.1 mm; drops are >= 9.7 mm off) AND a per-class
+wrist-view rule: can / extinguisher / small_box keep the old rule; mini_cone uses only the centre blank fraction
+(>= 0.30: held 0.33-0.62, dropped 0.07-0.20, empty 0.00; **margin on the held side only 0.03**); mini_toolbox has no
+view rule yet (fingers only). On every saved dev frame (can + extinguisher n=1 probe, cone n=5 tries x 4 frames):
+held frames held, dropped / empty frames not held (28/28). small_box: no held frames of its own (old rule assumed).
