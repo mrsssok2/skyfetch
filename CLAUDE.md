@@ -162,5 +162,12 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-21 S3 room-C target run (GAZEBO, n=1, four flags ON; `docs/results/2026-12-21_s3_room_c_target.md`): user's dev target yellow mini_toolbox (5.2, 7.2) (placement checker OK), geometric camera (no YOLO). FOUND reported correctly: first seen 124.5 s from room D through door C-D, confirmed 125.55 s, estimate error 0.020 m; pad 0.027 m; 2 crossings 0.018 m; 0 contacts. Mock found INC-2026-12-21-01 first (target confirmed mid-door -> no path home; fixed: confirm at the exit point; not exercised in Gazebo). 179 host tests.
 
+- **2026-12-21 S3 CLOSED (user).** Done criteria (design.md §10) met by explore run 8: full coverage of the dev world (search complete, free known 96.0 %), 0 safety violations, landing error measured (0.030 m); room-C run adds a correct FOUND (estimate error 0.020 m). Caveats carried forward:
+  - n = 1 per result; pose from the simulator (real drone needs VIO, design.md R14); camera was geometric (no YOLO).
+  - NOT flown in Gazebo: door B-C via its door edge, SEARCH_INCOMPLETE, deferred confirmation (INC-2026-12-21-01), the start escape (INC-14, not logged).
+  - Flags `door_align_crossing`, `surface_clearance_planning`, `slam_mapping_only`, `door_passage_edges` stay default OFF; held-out needs them ON; default-on = the user's later decision.
+  - Touchdown 0.250 m/s = MPC_LAND_SPEED (watch item, 0.3 m/s limit unchanged).
+- 2026-12-21 user rule: for every S4+ dev run the USER chooses the dev object positions; ask for them when needed. Retraining only on Vast, only with the user's OK for the cost.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
