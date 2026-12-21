@@ -196,3 +196,16 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
    0.1 s grid. "0.300 s" = no new setpoint in one 0.1 s slot; the true gap is 0.1-0.3 s. At that slot the heartbeat came
    0.128 / 0.148 s late, at a re-plan (run 135708: a new EXPLORE_GO waypoint; run 151902: CONFIRM -> RETURN): the
    known planning stall (INC-2026-12-21-04), bridged. The reported setpoint gap cannot see gaps < 0.2 s.
+
+### 5.11 Wrist-servo range (`results/s5a/grasp_servo_s5a_dev_v1_20261221T163007`; GAZEBO rig, 1 ms, n=5 per object per offset)
+| offset | can | mini_extinguisher |
+|---|---|---|
+| 2 cm (S5b) | 5/5 | 5/5 |
+| 7 cm (S5b) | 5/5 | 5/5 |
+| **10 cm** | **3/5** | **3/5** |
+| **15 cm** | **2/5** | **1/5** |
+- Every failure (11/20) is the servo REFUSING (INCONSISTENT 7, TARGET_LOST 2, NOT_ALIGNED 2): no grasp at a wrong
+  place, 0 knocked. Successful tries: estimate 3.5-4.3 mm from the truth, 1-3 steps. RTF 0.441, WSL 2733 MB,
+  container 598 MiB, 1003 s wall; host: CPU busy max 63.6 %, load max 8.26, no VM pause, only our container.
+- So the drone estimate must stay within ~7 cm for a reliable fetch; at 10-15 cm (the d2 heading-lag case, 0.149 m)
+  the chain would most likely fail safe (FAILED_SERVO), not mis-grasp. n=5 per cell.
