@@ -61,3 +61,37 @@ Needs the user's decision (the plan forbids re-attaching or teleporting the obje
     the fingers (closed) at 2.8 s -> FAILED_DROPPED. The can lies at (2.787, 2.600), upright, 1.83 m from home.
     Min footprint-to-wall clearance (truth) 0.61 m. RTF 0.389, WSL peak 2549 MB, container 556 MiB, 104 s wall.
 - d2, d3: **NOT RUN** (they would stop at the same carry step; waiting for the user's decision on the carry).
+
+## 5. After the user's carry decision (design.md §12.19: the carry walks; FETCHED only on the robot's own evidence)
+
+### 5.1 Walk probe (GAZEBO, 1 ms, n = 1 per object; `results/s5a/grasp_walk_s5a_dev_v1_20261221T132223`)
+S5b rig + hexapod IMU + gurdy2 `terrain_dr2_15M` policy node: servo + grasp, then walk 1 m (world -x, heading held)
+with `skyfetch_core/walk_follow.py`, commanded 0.08 m/s (= safety.yaml ugv_carry_max_mps, unchanged); ground-truth
+slip / tilt of the object in the base frame every ~0.4 s sim (report only).
+
+| object | walked (net of 1 m) | mean speed | object slip max / final | object tilt max | body tilt max | RTF |
+|---|---|---|---|---|---|---|
+| yellow can | ~0.42 m in 59 s (timeout) | 0.013 m/s | 5.7 / 1.1 cm | 0.19 rad | 0.042 rad | 0.33 |
+| red mini_extinguisher | ~0.37 m in 59 s (timeout) | 0.010 m/s | 5.6 / 0.8 cm | 0.28 rad | 0.068 rad | 0.33 |
+
+- **The object stays in the gripper while walking** (fingers apart throughout; it swings up to ~5.7 cm and settles back).
+- **The walk is ~6-8x slower than commanded.** gurdy2 documents a minimum start speed of 0.09 m/s for this policy
+  (`gurdy_core/rl_command.py` MIN_LINEAR_SPEED); our carry limit is 0.08 m/s. The limit was NOT changed; the walk
+  timeout now allows 0.006 m/s (`fetch_chain.carry_walk_min_mps`). Decision for the user (see the summary).
+- RAM WSL peak 2827 MB, container 904 MiB (hexapod sensors on: IMU + body camera present); 650 s wall.
+
+### 5.2 Drop check from the robot's own sensors (`skyfetch_core/held_check.py`, tests first)
+Wrist depth frames in the probe (centre 60 x 60 px): a held object is inside the 7 cm near clip -> no depth there.
+
+| frame | can: centre blank / nearer than floor | extinguisher |
+|---|---|---|
+| held | 1.00 / 0 | 0.75 / 0 |
+| held after the walk | 0.99 / 0 | 1.00 / 0 |
+| dropped below the gripper | 0.65 / 0.092 | 0.00 / 0.463 |
+| empty | 0.00 / 0 | 0.00 / 0 |
+
+Rule: held = fingers apart AND centre blank >= 0.5 AND <= 1 % of the centre nearer than the floor - 3 cm. On these 8
+real frames (fingers forced "apart", the worst case) the camera part classifies all 8 correctly. Dev-tuned, n = 1 per
+case, 2 classes; small_box / mini_cone / mini_toolbox frames NOT measured.
+After the put-down: arm to the class view pose, one gurdy3 observation (`servo.observe`); confirmed only if the object
+is seen within 4 cm of where it was put AND inside the home zone by the robot's own pose. Else FAILED_UNCONFIRMED.

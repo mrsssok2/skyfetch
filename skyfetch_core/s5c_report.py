@@ -100,6 +100,9 @@ def report(run: str) -> dict:
             "sim_s": h.get("hexapod_sim_s"), "wall_s": h.get("hexapod_wall_s"), "rtf": h.get("rtf"),
             "servo": chain.get("servo"), "routes": {k: {kk: v[kk] for kk in v if kk != "pts"} for k, v in (chain.get("routes") or {}).items()},
             "max_slip_m": h.get("max_slip_m"), "slip_samples": len(chain.get("slip") or []),
+            "walk": {k: v for k, v in (chain.get("walk") or {}).items() if k != "rows"} or None,   # §12.19 carry walk
+            "held_check": chain.get("held_check"), "put_down_check": chain.get("put_down_check"),
+            "own_estimate_xy": chain.get("own_estimate_xy"),
             "target_final": tf, "others_moved_m": h.get("others_moved_m"),
             "min_wall_clearance_truth_m": h.get("min_wall_clearance_truth_m"), "teleports": h.get("teleports"),
             "events": chain.get("events"), "ram": _summary(os.path.join(hd, "summary.txt"))},
