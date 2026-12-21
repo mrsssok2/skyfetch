@@ -5,6 +5,7 @@
 #   3. report        = python -m skyfetch_core.s5c_report (scored from Gazebo ground truth, brief §6)
 # The shared lock is held for BOTH phases (the inner scripts see GPU_LOCK_OWNER_PID and do not re-acquire).
 #   scripts/s5c_chain.sh SCENARIO_ID [DEV_YAML]       -> results/s5c/<id>_<ts>/{drone,hexapod,chain_report.json}
+#   DRONE_ONLY=true: stop after the drone phase (its run_report.json)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SID=${1:?scenario id}; DEV=${2:-tests/dev/s5c_dev_v1.yaml}
@@ -25,6 +26,9 @@ rc1=$?
 set -e
 echo "drone phase rc=$rc1 wall_s=$(( $(date +%s) - t0 ))"; tail -15 "$out/drone.log" | cut -c1-400
 PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python
+if [ "${DRONE_ONLY:-false}" = true ]; then           # re-measure the drone phase only (user 2026-12-21)
+  echo "DRONE_ONLY: hexapod phase NOT run"; exit $rc1
+fi
 go=$($PY - "$out/drone/explore.json" <<'PY'
 import json, sys
 try:
