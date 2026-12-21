@@ -54,17 +54,18 @@ echo "gz up after $(( $(date +%s) - t0 )) s"
 dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
     --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar/model.sdf\" name: \"$UAV\" \
     pose: {position: {x: 1, y: 1, z: 0.27}}'" > "$out/spawn_uav.txt" 2>&1 || { echo "uav spawn failed"; exit 4; }
-# optional dev target (user 2026-12-21): TARGET=class,color,x,y -> a static red can in the world + the same
-# position for the node's geometric camera; its pose is read back from Gazebo into target_spawn.txt
+# optional dev target (user 2026-12-21): TARGET=class,color,x,y -> that object (sim/gen_target.py) standing in the
+# world, the mission ASKS for it, and the node's geometric camera sees its centre; pose read back into target_spawn.txt
 TARGET_ARGS=""
 if [ -n "${TARGET:-}" ]; then
   IFS=, read -r T_CLS T_COL T_X T_Y <<< "$TARGET"
+  T_Z=$(python3 sim/gen_target.py "$T_CLS" "$T_COL" "$out/target.sdf") || { echo "unknown target $TARGET"; exit 8; }
   dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
-      --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/skyfetch_target_can/model.sdf\" name: \"skyfetch_target\" \
-      pose: {position: {x: $T_X, y: $T_Y, z: 0.06}}'" > "$out/target_spawn.txt" 2>&1 || { echo "target spawn failed"; exit 8; }
+      --req 'sdf_filename: \"$cin/target.sdf\" name: \"skyfetch_target\" \
+      pose: {position: {x: $T_X, y: $T_Y, z: $T_Z}}'" > "$out/target_spawn.txt" 2>&1 || { echo "target spawn failed"; exit 8; }
   dx "gz model -m skyfetch_target -p" >> "$out/target_spawn.txt" 2>&1 || true
-  echo "target $TARGET spawned:"; tail -6 "$out/target_spawn.txt"
-  TARGET_ARGS="-p target_class:=$T_CLS -p target_color:=$T_COL -p target_x:=$T_X -p target_y:=$T_Y"
+  echo "target $TARGET (z $T_Z) spawned:"; tail -6 "$out/target_spawn.txt"
+  TARGET_ARGS="-p ask_class:=$T_CLS -p ask_color:=$T_COL -p target_class:=$T_CLS -p target_color:=$T_COL -p target_x:=$T_X -p target_y:=$T_Y"
 fi
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \

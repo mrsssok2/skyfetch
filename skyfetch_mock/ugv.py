@@ -7,7 +7,7 @@ from skyfetch_core import grid as G
 from skyfetch_core.planner import plan
 
 DURATIONS = {"approach": 20.0, "align": 10.0, "search": 30.0, "grasp": 15.0, "verify": 5.0, "fold": 5.0, "place": 10.0}
-HEIGHT = {"can": 0.06, "small_box": 0.025, "mini_cone": 0.05, "mini_extinguisher": 0.05, "mini_toolbox": 0.04}
+from skyfetch_core.geocam import POINT_H as HEIGHT  # one table, shared with the Gazebo node
 
 
 class MockUgv:

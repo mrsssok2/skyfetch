@@ -56,7 +56,7 @@ class MissionNode(Node):
         self.declare_parameter("target_color", "red")
         self.declare_parameter("target_x", 0.0)
         self.declare_parameter("target_y", 0.0)
-        self.declare_parameter("target_h", 0.06)            # the point the camera sees (can centre, 0.12 m tall)
+        self.declare_parameter("target_h", -1.0)            # < 0: geocam.POINT_H of the class (the object's centre)
         self.declare_parameter("camera_seed", 0)
         self.declare_parameter("wall_timeout_s", 3000.0)
         self.declare_parameter("door_align_crossing", False)
@@ -76,7 +76,9 @@ class MissionNode(Node):
         if tc:
             obj = {"class": tc, "color": self.get_parameter("target_color").value,
                    "x": float(self.get_parameter("target_x").value), "y": float(self.get_parameter("target_y").value)}
-            self.watch = geocam.TargetWatch(obj, float(self.get_parameter("target_h").value), self.truth,
+            th = float(self.get_parameter("target_h").value)
+            th = geocam.POINT_H.get(tc, 0.25) if th < 0 else th
+            self.watch = geocam.TargetWatch(obj, th, self.truth,
                                             random.Random(int(self.get_parameter("camera_seed").value)))
         self.grid = G.Grid(self.truth.w, self.truth.h, self.truth.res, self.truth.origin)
         f = G.truth_grid(0.05)

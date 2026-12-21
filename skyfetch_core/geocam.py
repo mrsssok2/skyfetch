@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from skyfetch_core import grid as G
 
+# height (m) of the point the camera sees on each small object (its centre); one table for the mock and the node
+POINT_H = {"can": 0.06, "small_box": 0.025, "mini_cone": 0.05, "mini_extinguisher": 0.05, "mini_toolbox": 0.04}
+
 
 def detect(cam, obj: dict, pos, yaw: float, truth: G.Grid, truth_occ, rng, h: float):
     """-> (u, v, depth) or None."""

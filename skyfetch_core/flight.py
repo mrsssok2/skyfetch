@@ -171,6 +171,15 @@ class Flight:
         self.events.append((t, "door_failed", why))
         self.hold()
 
+    def in_door_crossing(self) -> bool:
+        """True from the moment the drone is at a door's approach point (gate measuring / realigning) until it has
+        reached the door's exit point: a crossing must never be interrupted by a hold (room-C dev prep, 2026-12-21:
+        a target confirmed mid-door held the drone in the doorway, where no path leads out)."""
+        if self.gate is not None and self.gate.active:
+            return True
+        tag = self.path[0][4] if self.path and len(self.path[0]) > 4 else None
+        return tag in ("realign", "door", "exit")
+
     def _door_step(self, t: float, tgt, st: UavState) -> None:
         door = tgt[5] if len(tgt) > 5 else None
         if door is not None and door.get("normal") is not None:

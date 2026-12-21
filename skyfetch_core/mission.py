@@ -36,7 +36,9 @@ class Mission:
         self.surface_clear = flag("surface_clearance_planning", overrides)
         self.door_edges = flag("door_passage_edges", overrides)   # doors = passage edges (INC-2026-12-20-13)
         self._doors_cache = (None, [])
-        self.unreached_rooms: list = []           # rooms the search did not cover (with SEARCH_INCOMPLETE)
+        self.unreached_rooms: list = []
+        self._confirm_deferred = False            # a confirmation waited for a door crossing to end (logged once)
+        self.confirm_xy = None           # rooms the search did not cover (with SEARCH_INCOMPLETE)
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
@@ -475,8 +477,15 @@ class Mission:
         tr = self.tracker.confirmed(self.ask["class"], self.ask.get("color"))
         if tr is None:
             return False
+        if self.f.in_door_crossing():                # never stop inside a door: confirm at the exit point
+            if not self._confirm_deferred:
+                self._confirm_deferred = True
+                self._ev("target_confirm_deferred", "door crossing in progress")
+            return False
         self.target = tr
-        self._ev("target_confirmed", "")
+        st = self.f.state()
+        self.confirm_xy = (round(st.x, 3), round(st.y, 3))
+        self._ev("target_confirmed", f"{st.x:.2f},{st.y:.2f}")
         self.f.hold(); self.f.fixed_yaw = None
         self._set("CONFIRM")
         return True
