@@ -102,7 +102,8 @@ def main():
     node.spin_for(1.0)
     start = {n: model_pose(n) for n in names}
     w0, s0 = time.time(), node.sim
-    port = GazeboPort(node, base_z, tname)
+    rp = model_pose("gurdy")                               # S5c probe: teleport at the MEASURED standing height
+    port = GazeboPort(node, rp[2] if rp else base_z, tname)  # (nominal 0.115 lifted the body 7.5 mm every step)
     rec = FC.Chain(port, cfg).run(h)
     wall, sim = time.time() - w0, node.sim - s0
     node.spin_for(2.0)

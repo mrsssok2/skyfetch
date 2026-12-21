@@ -35,6 +35,7 @@ WORLD = "skyfetch_lab"
 ARM = ["arm_yaw", "arm_shoulder", "arm_elbow", "arm_wrist_pitch", "arm_wrist_roll"]
 FINGERS = ["arm_finger_left_joint", "arm_finger_right_joint"]
 GRIP_CLOSE, GRIP_OPEN = -3.0, 2.0      # N per finger (gurdy3 phase9g: + = open)
+KEEP_Z = os.environ.get("KEEP_Z", "1") == "1"   # carry probe: teleport at the measured standing height
 
 
 def gz(*args, timeout=10):
@@ -190,8 +191,9 @@ def carry(node, name, base_z, step, dist=1.0, direction=(-1.0, 0.0), turn=0.5, y
     xe, ye = plan[-1][0], plan[-1][1]
     plan += [(xe, ye, yaw + turn * k / nt, yaw_step * 0.26 / speed) for k in range(1, nt + 1)]
     w0, t0 = time.time(), node.sim
-    for i, (px, py, pyaw, dt) in enumerate(plan):
-        set_pose("gurdy", px, py, base_z, pyaw)
+    zs = rp[2]                       # S5c probe 1: teleporting at the nominal base_z (0.115) lifted the standing body
+    for i, (px, py, pyaw, dt) in enumerate(plan):   # (0.1075) 7.5 mm every step -> the can dropped / tilted
+        set_pose("gurdy", px, py, zs if KEEP_Z else base_z, pyaw)
         node.spin_for(dt)
         m = obj_b()
         f = [node.js.get(j) for j in FINGERS]

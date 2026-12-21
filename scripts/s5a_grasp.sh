@@ -53,7 +53,7 @@ grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controlle
 sleep 8
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e
