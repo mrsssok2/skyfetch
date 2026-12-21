@@ -238,3 +238,53 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
 - mini_toolbox: NOT run. Its grasp is on a 2 cm handle along its 12 cm axis; our fingers close along base y and the
   robot does not know the toolbox yaw (no ground truth allowed): needs a wrist-camera yaw estimate + gripper / body
   yaw alignment first (user decision).
+
+### 5.14 Heading fix re-measure: drone phases d1-d3 (GAZEBO, n=1 each, dev; DRONE_ONLY) — STOPPED: touchdown above the limit
+User decisions 2026-12-21: (b) detections placed with the vision heading at the image time (flag
+`vision_heading_detections`), (c) commanded heading ramped at <= 90 deg/s (flag `yaw_rate_cap`); both default OFF, on in
+`s5c_chain.sh`; INC-2026-12-21-11 logged with the fix (ddb6118). Node-side stream log at full rate (StreamLog). Runs
+with all eight drone flags; hexapod phase NOT run (DRONE_ONLY=true).
+
+| run | result | estimate error | before the fix | pad | touchdown (GT) | uav_ugv min | contacts | RTF mean (min) | WSL peak |
+|---|---|---|---|---|---|---|---|---|---|
+| d1 `d1_can_20261221T180120` | FOUND | 0.064 m | 0.051 (145019) | 0.123 m | 0.250 m/s | 1.999 m | 0 | 0.984 (0.959) | 2873 MB |
+| d2 `d2_extinguisher_20261221T180355` | FOUND | **0.019 m** | 0.149 (151902), 0.034 (161834) | 0.024 m | **0.356 m/s** | 1.577 m | 0 | 0.966 (0.918) | 2858 MB |
+| d3 `d3_small_box_can_distractor_20261221T180654` | FOUND | 0.031 m | 0.042 (164738) | 0.094 m | **0.397 m/s** | 1.559 m | 0 | 0.947 (0.844) | 2898 MB |
+
+- Estimate error n=1 per scenario: 0.019-0.064 m (before: 0.034-0.149). The d1 value is larger than before (0.064 vs
+  0.051); n=1, not analysed. Heading-lag bias: not measured per detection in these runs (yaw innovations 0.02-1.57 rad
+  max include the take-off alignment).
+- False detections (asked class + colour: 0 in all): d1 15 of 18, d2 106 of 130, d3 32 of 49; in the pad / home zone
+  1 / 4 / 1 (ignored).
+- Setpoint gaps in offboard. ulog (0.2 s grid): trajectory_setpoint max 0.252 / 0.28 / 0.304 s. **Node side (new, full
+  rate): max 0.436 / 0.48 / 0.508 s, 4 / 4 / 3 gaps > 0.3 s** (COM_OF_LOSS_T 1.0, no offboard loss). StreamGuard: max
+  control-thread stall 0.459 / 0.551 / 0.618 s. HYPOTHESIS (not checked): the node stamps each send with the ROS sim
+  clock, which only advances when the executor handles /clock; while the control thread stalls the clock freezes, so
+  the guard's resends get the frozen time and the stall shows as one long "gap". Check: record wall time (monotonic) too.
+
+**SAFETY: touchdown above `landing.touchdown_max_mps` 0.3 in d2 (0.356) and d3 (0.397)** (ground truth, the vertical
+speed below 0.10 m; d1 0.250; every earlier run 0.249-0.254). Gazebo work stopped here (user rule: stop on any safety
+violation). Found from the saved ulogs (no new runs):
+- Both bad landings show the same pattern in PX4 AUTO_LAND at ~0.2-0.45 m height: PX4's estimated descent speed drops
+  suddenly (d3 109.2 -> 109.4 s: 0.232 -> 0.171 m/s; d2 128.9 -> 129.1 s: 0.254 -> 0.201 m/s) with NO change in the
+  vision data. The controller then cuts thrust (motors 0.734 -> 0.711) to get back to MPC_LAND_SPEED 0.25. The real
+  drone speeds up to 0.40 m/s, and PX4's height falls 5-9 cm behind the vision height until touchdown.
+- Ruled out (measured): late vision data (EV z vs ground truth best shift 0.01-0.02 s, max message gap 0.056 s);
+  rejected vision fusion (EV height fused, test ratio <= 0.011); EKF resets (the 1 Hz "reset_pos_to_vision" flags are
+  a republish: change counter constant at 4; z / vz reset counters unchanged in the window); yaw / horizontal motion (yaw
+  steady to 0.01 deg, yaw rate 0, xy speed <= 0.05 m/s; so the yaw cap acts on nothing here); accelerometer bias jump
+  (accel_bias z flat); the baro (innovations up to 0.29 m, but 0.41 m in the normal d1; noise 3.5 m).
+- **Root cause NOT found.** Not known: what drives the vz estimate drop, and whether it is new with these runs (2 of 3)
+  or rare before (0 of ~12 earlier landings). Next (user's decision): the EKF2 state / covariance (estimator_states)
+  and IMU (sensor_combined) around the drop; whether ev_bridge sends a position variance; EKF2_EVP_NOISE 0.1 m vs a
+  noise-free simulated EV.
+
+### 5.15 mini_toolbox wrist yaw (host only so far)
+- gurdy3 `wrist_yaw.py` copied unchanged (sha256 87620f6f...); `skyfetch_core/toolbox_yaw.py` (best_roll adapted from
+  gurdy3 grasp_test, refuse below confidence 0.5); `grasp_topdown.plan(..., roll)`; grasp height 0.09 (gurdy3);
+  wrist_sim rotated boxes; flag `ugv_wrist_yaw` (default OFF). Tests written first (tests/test_toolbox_yaw.py).
+- View pose: with the S7 search rule (full view at 7 cm), 0 poses pass: the 12 cm body 7 cm off is cut by the image
+  border at every pose. Search rerun with the rule written in skyfetch_core/servo.py (detected at 7 cm, full view
+  within 2 cm) plus the handle yaw within 3 deg at 12 yaws.
+- Gazebo check (red mini_toolbox at (2.8, 5.2), n=5 at 2 cm + n=5 at 7 cm) and the mini_cone carry walk: NOT RUN
+  (stopped on the touchdown violation).
