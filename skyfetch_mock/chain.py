@@ -43,7 +43,8 @@ class MockPort:
     """Kinematic hexapod + arm: teleport poses, the held object follows the gripper, servo = exact re-location."""
 
     def __init__(self, objects: list[dict], cls: str, color, xy=W.HOME, yaw=0.0, drop_after_steps=None,
-                 fingers_lie=False, knock_on_release=0.0, blind_wrist=False, confirm_tol=0.04, door_kick_m=0.0):
+                 fingers_lie=False, knock_on_release=0.0, blind_wrist=False, confirm_tol=0.04, door_kick_m=0.0,
+                 blind_lidar=False):
         self.objects, self.cls, self.color = objects, cls, color
         self.x, self.y, self.yaw, self.t = xy[0], xy[1], yaw, 0.0
         self.a, _ = T.load()
@@ -54,6 +55,7 @@ class MockPort:
         self.fingers_lie, self.knock, self.blind, self.confirm_tol = fingers_lie, knock_on_release, blind_wrist, confirm_tol
         self.dropped = False
         self.door_kick = door_kick_m                       # sideways settle each time the robot stands (test)
+        self.blind_lidar, self.n_scans = blind_lidar, 0
 
     def now(self):
         return self.t
@@ -124,6 +126,21 @@ class MockPort:
                 self.t += 2.0 * (1 + n)
                 return {"ok": True, "xy": list(z), "steps": n, "code": "converged"}
         return {"ok": False, "code": "not_seen", "steps": 0, "xy": None}
+
+    def measure_door(self, x, y, yaw, guess, normal):
+        """Hexapod 2D lidar (360 rays, 0.15-8 m, noise 0.01 m) ray-cast against the true walls -> ugv_doors.measure."""
+        import random
+        from skyfetch_core import door_scan as DS
+        from skyfetch_core import ugv_doors as UD
+        from skyfetch_core.config import load_yaml
+        self.n_scans += 1
+        ang = [a + yaw for a in DS.lidar_angles(360, -3.1415925, 3.1415925)]
+        if self.blind_lidar:
+            return UD.measure(x, y, ang, [math.inf] * len(ang), guess, normal, load_yaml("mission.yaml")["ugv"])
+        rng = random.Random(self.n_scans)
+        r = [v + rng.gauss(0, 0.01) if math.isfinite(v) else v
+             for v in DS.scan_rects(W.wall_rects(), x, y, ang, rmin=0.15, rmax=8.0)]
+        return UD.measure(x, y, ang, r, guess, normal, load_yaml("mission.yaml")["ugv"])
 
     def walk(self, pts, yaw, speed, door=None):
         """Kinematic carry walk (0.02 m per 0.25 s); the held object follows unless a drop is injected.

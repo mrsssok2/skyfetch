@@ -43,6 +43,32 @@ class GazeboPort:
         self.walk_rows = []
         self.poses = []                                    # every commanded pose (route clearance report)
         self.teleports = 0
+        self.scan, self.n_scans = None, 0                  # latest /scan (hexapod 2D lidar, flag ugv_door_crossing)
+        if os.environ.get("UGV_DOOR_CROSSING", "false").lower() == "true":
+            from sensor_msgs.msg import LaserScan
+            node.create_subscription(LaserScan, "/scan", self._on_scan, 5)
+
+    def _on_scan(self, m):
+        self.scan = (self.n.sim, m)
+
+    def measure_door(self, x, y, yaw, guess, normal):
+        """Door edges in the hexapod's own lidar scan (skyfetch_core.ugv_doors.measure). The scan must be fresh
+        (<= 0.3 s sim old; the robot stands at the approach point). Every scan used is saved for audit."""
+        import math as m_
+        from skyfetch_core import ugv_doors as UD
+        u = load_yaml("mission.yaml")["ugv"]
+        if self.scan is None or self.n.sim - self.scan[0] > 0.3:
+            return None, "no fresh /scan"
+        _, s = self.scan
+        ang = [yaw + s.angle_min + k * s.angle_increment for k in range(len(s.ranges))]
+        rng = [r if (m_.isfinite(r) and s.range_min <= r <= s.range_max) else m_.inf for r in s.ranges]
+        d, why = UD.measure(x, y, ang, rng, guess, normal, u)
+        self.n_scans += 1
+        json.dump({"pose": [x, y, yaw], "guess": list(guess), "normal": list(normal), "angle_min": s.angle_min,
+                   "angle_increment": s.angle_increment, "ranges": [None if not m_.isfinite(r) else round(r, 4) for r in rng],
+                   "result": None if d is None else {"centre": list(d.centre), "normal": list(d.normal), "width": d.width},
+                   "why": why}, open(os.path.join(self.out, f"door_scan_{self.n_scans}.json"), "w"))
+        return d, why
 
     def now(self):
         return self.n.sim

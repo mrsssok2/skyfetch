@@ -62,9 +62,14 @@ class Follower:
         if self.state == "settle":
             if now - self.t_state < self.door["settle_s"]:
                 return 0.0, 0.0, 0.0
+            rec = self.doors[-1]
+            if self.door.get("measure") is not None and not self._measure(x, y, yaw, rec):
+                if rec["measure_fails"] >= 2:
+                    return self._abort(f"door not measured: {rec['measure_why']} (twice)")
+                self.t_state = now                          # stand again, re-measure once
+                return 0.0, 0.0, 0.0
             a, e = self._door_line()
             off = _offset((x, y), a, e)
-            rec = self.doors[-1]
             rec["tries"] += 1
             rec["offset_m"] = round(off, 4)
             if off <= self.door["align_tol"]:
@@ -85,8 +90,12 @@ class Follower:
         if stop and (d < arrive or (self.state == "realign" and d < arrive)):
             if is_app:
                 if self.state == "go":
+                    jd = next((k for k in range(self.i + 1, len(self.pts)) if self.tags[k] == "door"), None)
+                    mc = self.pts[jd] if jd is not None else (tx, ty)
                     self.doors.append({"approach": [round(tx, 3), round(ty, 3)], "tries": 0, "aligned": False,
-                                       "offset_m": None, "t": None})
+                                       "offset_m": None, "t": None, "map_centre": [round(mc[0], 3), round(mc[1], 3)],
+                                       "source": "map", "measured_centre": None, "measure_fails": 0,
+                                       "measure_why": ""})
                     self._dt0 = now
                 self.state, self.t_state = "settle", now
                 return 0.0, 0.0, 0.0
@@ -112,6 +121,35 @@ class Follower:
         er = (self.yaw_hold - yaw + math.pi) % (2 * math.pi) - math.pi
         wz = max(-self.wz_max, min(self.wz_max, self.k_yaw * er))
         return vx, vy, wz
+
+    def _measure(self, x, y, yaw, rec) -> bool:
+        """Live-scan door (door["measure"]): move the approach / door / exit points onto the MEASURED centreline.
+        False = edges not clear (not aligned)."""
+        i = self.i
+        j = next(k for k in range(i + 1, len(self.pts)) if self.tags[k] == "door")
+        ke = next((k for k in range(j + 1, len(self.pts)) if self.tags[k] == "exit"), None)
+        guess = rec["map_centre"]
+        ax, ay = self.pts[i]
+        nx, ny = guess[0] - ax, guess[1] - ay
+        k_ = math.hypot(nx, ny) or 1.0
+        d, why = self.door["measure"](x, y, yaw, tuple(guess), (nx / k_, ny / k_))
+        if d is None:
+            rec["measure_fails"] += 1
+            rec["measure_why"] = why
+            return False
+        cx, cy = d.centre
+        mx, my = d.normal
+        if mx * nx + my * ny < 0:
+            mx, my = -mx, -my
+        L = self.door.get("approach_m", math.dist(self.pts[i], self.pts[j]))
+        le = L if ke is None else math.dist(self.pts[j], self.pts[ke])
+        self.pts[i] = (cx - mx * L, cy - my * L)
+        self.pts[j] = (cx, cy)
+        if ke is not None:
+            self.pts[ke] = (cx + mx * le, cy + my * le)
+        rec["source"], rec["measured_centre"] = "scan", [round(cx, 4), round(cy, 4)]
+        rec["measured_width"] = d.width
+        return True
 
     def _passed(self, x, y) -> bool:
         tx, ty = self.pts[self.i]

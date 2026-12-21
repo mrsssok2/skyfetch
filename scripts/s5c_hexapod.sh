@@ -66,13 +66,13 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_
      /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \
      --ros-args -r /world/skyfetch_lab/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH && \
-     ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=true > $cin/hexapod.log 2>&1"
+     ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=true lidar:=${UGV_DOOR_CROSSING:-false} > $cin/hexapod.log 2>&1"
 for i in $(seq 120); do dx "ros2 control list_controllers 2>/dev/null | grep -q 'arm_controller.*active'" && break; sleep 1; done
 dx "ros2 control list_controllers" > "$out/controllers.txt" 2>&1 || true
 grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controller not active"; tail -20 "$out/hexapod.log"; exit 5; }
 sleep 8
 # design.md §12.19: the carry walks with gurdy2's policy (IMU bridge + policy node, as S2c)
-dxd "ros2 run ros_gz_bridge parameter_bridge /imu@sensor_msgs/msg/Imu[gz.msgs.IMU /model/gurdy/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry --ros-args -r /model/gurdy/odometry:=/odom/ground_truth > $cin/bridge_imu.log 2>&1"
+dxd "ros2 run ros_gz_bridge parameter_bridge /imu@sensor_msgs/msg/Imu[gz.msgs.IMU /model/gurdy/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry /scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan --ros-args -r /model/gurdy/odometry:=/odom/ground_truth > $cin/bridge_imu.log 2>&1"
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH \
      && ros2 run gurdy_policy policy_node --ros-args -p model:=/home/ubuntu/skyfetch/models/policy/terrain_dr2_15M.onnx \
      > $cin/policy.log 2>&1"

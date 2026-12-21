@@ -143,3 +143,23 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
   friction were not varied. Mean speed 0.068 m/s vs the 0.08 command: the cap below the policy's 0.09 start speed
   costs ~15 % here, it does not stall the walk (n=1).
 - NOT run: d3 (on hold), d2 rerun, mini_cone / mini_toolbox grasp checks, the d2 door near-miss (6 mm) is not fixed.
+
+### 5.7 Hexapod door crossing + live-scan door centre (flag ugv_door_crossing, default OFF; INC-2026-12-21-10)
+- User 2026-12-21: cross-track correction + drone-like door approach (stop on the centreline before the door, align,
+  cross straight), door clearances unchanged; then: the door centre from the hexapod's OWN 2D lidar at the approach
+  point (gurdy lidar, 360 rays, 10 Hz, ~0.16 m, noise 0.01 m; `lidar:=true` now a spawn arg), the drone's
+  `door_scan.measure_door` with the drone's values. Unclear edges = not aligned: re-measure once, then stop
+  (FAILED_DOOR_NOT_MEASURED); offset > 0.04 m after 30 s -> FAILED_DOOR_NOT_ALIGNED. Teleported crossings (out leg)
+  are measured the same way. Every scan used is saved (`hexapod/door_scan_<n>.json`).
+- MOCK / host only: ray-cast scans with 0.01 m noise, map guess 0-7 cm off -> measured centre <= 0.02 m from the truth
+  (30 cases); mock d2 FETCHED with both A-B crossings scan-measured. 298 host tests.
+
+### 5.8 d2 rerun with the door crossing (`results/s5c/d2_extinguisher_20261221T151902`) — FAIL: FAILED_SERVO, no claim
+- Drone phase: FOUND, error 0.149 m; pad 0.062 m; touchdown 0.229 m/s; uav_ugv min 1.993 m; 0 contacts; in offboard
+  setpoint max gap 0.300 s at 94.51 s (1 counted > 0.3; the previous d2 had the same 0.300 s at 94.51 s: open);
+  24 false detections, 0 of the asked class + colour; WSL 2717 MB.
+- Hexapod phase: **the simulation stalled**: nav out 46.9 s sim took 2733 s wall (RTF 0.016); policy node
+  "joint_states timeout" 145 s after start; gz.log 30x "NodeShared::Publish() Error: Interrupted system call" +
+  "RecvSrvRequest ... Host unreachable"; the servo then got no wrist frame -> FAILED_SERVO. Cause NOT found (no
+  incident). The out leg crossed A-B by teleport on the map centreline: min footprint-door gap 0.110 m, max 0.05 m
+  off centre (ground truth). WSL peak 2567 MB, container 569 MiB. Walk / live scan NOT exercised.

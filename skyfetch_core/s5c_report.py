@@ -61,6 +61,28 @@ def door_crossings(samples) -> list[dict]:
     return res
 
 
+def scan_vs_truth(door_recs) -> list[dict]:
+    """Per hexapod door stop (Follower.doors / Chain door records): the live-scan door centre and the map's centre vs
+    the TRUE door centre (world_spec), lateral = along the wall. Ground truth, report only."""
+    out = []
+    for r in door_recs or []:
+        mc = r.get("map_centre")
+        ref = r.get("measured_centre") or mc
+        if ref is None:
+            continue
+        name = min(W.DOORS, key=lambda n: math.dist(W.door_centre(n), ref))
+        axis = W.DOORS[name][0]
+        cx, cy = W.door_centre(name)
+
+        def lat(p):
+            return None if p is None else round(abs(p[1] - cy) if axis == "x" else abs(p[0] - cx), 4)
+        out.append({"door": name, "source": r.get("source"), "aligned": r.get("aligned"),
+                    "scan_lateral_err_m": lat(r.get("measured_centre")), "map_lateral_err_m": lat(mc),
+                    "offset_at_check_m": r.get("offset_m"), "measure_fails": r.get("measure_fails"),
+                    "measure_why": r.get("measure_why")})
+    return out
+
+
 def _summary(path):
     out = {}
     if os.path.exists(path):
@@ -147,6 +169,7 @@ def report(run: str) -> dict:
             "target_final": tf, "others_moved_m": h.get("others_moved_m"),
             "min_wall_clearance_truth_m": h.get("min_wall_clearance_truth_m"), "teleports": h.get("teleports"),
             "door_crossings": h.get("door_crossings"),
+            "door_scans": scan_vs_truth((chain.get("door_scans") or []) + ((chain.get("walk") or {}).get("doors") or [])),
             "events": chain.get("events"), "ram": _summary(os.path.join(hd, "summary.txt"))},
         "sim_total_s": round(sim_total, 1), "objects_moved_max_m": round(moved, 3),
     }

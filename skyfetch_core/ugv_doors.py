@@ -47,3 +47,10 @@ def door_route(g: G.Grid, blocked, pts, u: dict):
         return None, [{"centre": None, "why": "no route from the last exit to the goal"}]
     out += leg[1:]
     return out, info
+
+
+def measure(x: float, y: float, angles, ranges, guess, normal, u: dict):
+    """Door from the hexapod's own 2D lidar scan at (x, y) (beam angles in the world frame) and the map's guess ->
+    (Doorway, "") or (None, why): skyfetch_core.door_scan.measure_door with the ugv settings."""
+    from skyfetch_core.door_scan import measure_door
+    return measure_door(x, y, angles, ranges, guess, normal, u)

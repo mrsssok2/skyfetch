@@ -168,12 +168,69 @@ class Chain:
 
     # ---- motion -------------------------------------------------------------------------------------------------
     def _walk(self, pts, yaw, step_m, speed, holding=False):
+        """Teleport walk along pts. Flag ugv_door_crossing: at each 'approach' point the door is measured in the
+        hexapod's own lidar scan and the door / exit points move onto the measured centreline (self._door_fail set
+        and False returned when the edges are not clear twice: never crossed)."""
         dt = step_m / speed
-        for x, y in steps(pts, step_m):
+        pts = [tuple(p) for p in pts]
+        i = 1
+        while i < len(pts):
+            for x, y in steps([pts[i - 1][:2], pts[i][:2]], step_m):
+                self.p.teleport(x, y, yaw)
+                self.p.wait(dt)
+                if holding and not self._held():
+                    return False
+            if self.doors_u is not None and len(pts[i]) > 2 and pts[i][2] == "approach" \
+                    and hasattr(self.p, "measure_door"):
+                if not self._door_teleport(pts, i, yaw, step_m, dt):
+                    return False
+            i += 1
+        return True
+
+    def _door_teleport(self, pts, i, yaw, step_m, dt) -> bool:
+        u = self.doors_u
+        j = next(k for k in range(i + 1, len(pts)) if len(pts[k]) > 2 and pts[k][2] == "door")
+        ke = next((k for k in range(j + 1, len(pts)) if len(pts[k]) > 2 and pts[k][2] == "exit"), None)
+        a, c = pts[i][:2], pts[j][:2]
+        nx, ny = c[0] - a[0], c[1] - a[1]
+        k_ = math.hypot(nx, ny) or 1.0
+        nx, ny = nx / k_, ny / k_
+        rec = {"map_centre": [round(c[0], 3), round(c[1], 3)], "source": "map", "measured_centre": None,
+               "measure_fails": 0, "measure_why": "", "aligned": False, "offset_m": None, "mode": "teleport"}
+        self.rec.setdefault("door_scans", []).append(rec)
+        d = None
+        while d is None:
+            self.p.wait(u["door_settle_s"])
+            x, y, yw = self.p.pose()
+            d, why = self.p.measure_door(x, y, yw, tuple(c), (nx, ny))
+            if d is None:
+                rec["measure_fails"] += 1
+                rec["measure_why"] = why
+                if rec["measure_fails"] >= 2:
+                    self._door_fail = ("FAILED_DOOR_NOT_MEASURED", f"door not measured: {why} (twice)")
+                    self._ev("door_not_measured", why)
+                    return False
+        cx, cy = d.centre
+        mx, my = d.normal
+        if mx * nx + my * ny < 0:
+            mx, my = -mx, -my
+        L = math.dist(a, c)
+        le = math.dist(c, pts[ke][:2]) if ke is not None else L
+        na = (cx - mx * L, cy - my * L)
+        for x, y in steps([self.p.pose()[:2], na], step_m):       # onto the measured centreline
             self.p.teleport(x, y, yaw)
             self.p.wait(dt)
-            if holding and not self._held():
-                return False
+        pts[i] = (na[0], na[1], "approach")
+        pts[j] = (cx, cy, "door")
+        if ke is not None:
+            pts[ke] = (cx + mx * le, cy + my * le, "exit")
+        x, y, _ = self.p.pose()
+        off = abs((x - na[0]) * my - (y - na[1]) * mx)
+        rec.update(source="scan", measured_centre=[round(cx, 4), round(cy, 4)], measured_width=d.width,
+                   offset_m=round(off, 4), aligned=off <= u["door_align_tol_m"])
+        if not rec["aligned"]:
+            self._door_fail = ("FAILED_DOOR_NOT_ALIGNED", f"offset {off:.3f} m after the teleport")
+            return False
         return True
 
     def _door_kw(self):
@@ -182,7 +239,8 @@ class Chain:
             return None
         u = self.doors_u
         return {"k_ct": u["cross_track_k"], "arrive_tol": u["door_arrive_tol_m"], "align_tol": u["door_align_tol_m"],
-                "settle_s": u["door_settle_s"], "max_s": u["door_align_max_s"]}
+                "settle_s": u["door_settle_s"], "max_s": u["door_align_max_s"], "approach_m": u["door_approach_m"],
+                "measure": getattr(self.p, "measure_door", None)}
 
     def _turn(self, yaw_to, holding=False):
         x, y, yaw = self.p.pose()
@@ -226,7 +284,9 @@ class Chain:
         self.rec["routes"]["out"] = {"pts": _pts_rec(pts), "length_m": round(L, 3),
                                      "standoff": [round(sx, 3), round(sy, 3), round(syaw, 3)]}
         self._turn(syaw)
-        self._walk(pts, syaw, self.c["step_out_m"], self.u["speed_mps"])
+        self._door_fail = None
+        if not self._walk(pts, syaw, self.c["step_out_m"], self.u["speed_mps"]) and self._door_fail:
+            return self._finish(*self._door_fail)
         self._m0 = None
         aim = T.zone(self.cls)
         for k in range(self.u["max_grasp_tries"]):
@@ -259,9 +319,11 @@ class Chain:
             if abs(_wrap(pose[2] - yaw)) > 1e-6:
                 return self._finish("FAILED_NO_PATH_HOME", "walking carry keeps the heading: no put-down pose at it")
             self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"], door=self._door_kw())
-            if self.rec["walk"].get("aborted") and "not aligned" in (self.rec["walk"].get("abort_why") or ""):
-                self._ev("door_not_aligned", self.rec["walk"]["abort_why"])
-                return self._finish("FAILED_DOOR_NOT_ALIGNED", self.rec["walk"]["abort_why"])
+            why_ = self.rec["walk"].get("abort_why") or ""
+            if self.rec["walk"].get("aborted") and ("not aligned" in why_ or "not measured" in why_):
+                self._ev("door_not_aligned", why_)
+                return self._finish("FAILED_DOOR_NOT_MEASURED" if "not measured" in why_ else
+                                    "FAILED_DOOR_NOT_ALIGNED", why_)
             if not self.rec["walk"].get("done"):
                 self._ev("walk_incomplete", str({k: v for k, v in self.rec["walk"].items() if k != "rows"}))
         else:

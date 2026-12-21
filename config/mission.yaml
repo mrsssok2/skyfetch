@@ -78,6 +78,14 @@ ugv:
   door_settle_s: 1.0           # stand this long, then measure the offset from the door line (own odometry)
   door_align_tol_m: 0.04       # cross only if the offset is <= this (as the drone)
   door_align_max_s: 30.0       # not aligned within this (sim) -> the walk stops: never cross unaligned
+  # door edges from the hexapod's OWN 2D lidar at the approach point (user 2026-12-21; same method as the drone,
+  # skyfetch_core/door_scan.py; values as the drone's); unclear edges = not aligned: re-measure once, then stop
+  door_scan_window_m: 1.2
+  door_scan_face_band_m: 0.04
+  door_scan_min_pts: 5
+  door_scan_edge_tol_m: 0.02
+  door_scan_max_shift_m: 0.25
+  door_min_width_m: 0.80
 fetch_chain:                   # S5c (flag ugv_fetch_chain, design.md §12.18)
   step_out_m: 0.05             # teleport step, gripper empty (paced at ugv.speed_mps)
   step_carry_m: 0.01           # teleport step while holding (paced at ugv.carry_speed_mps); set by the carry-slip probe

@@ -2,7 +2,7 @@
 
 Adapted from gurdy3 ros2_ws/src/gurdy_gazebo/launch/sim.launch.py (10c0ea8): controllers_params / arm_controllers /
 folded_goal_cmd copied verbatim except that the arm controller yaml comes from this package; no gz start, no bridge
-except none (sensors stay unbridged = lazy). Args: world (default 'default'), x, y, yaw, arm (true), sensors (false), world_systems (true).
+except none (sensors stay unbridged = lazy). Args: world (default 'default'), x, y, yaw, arm (true), sensors (false), lidar (false), world_systems (true).
 """
 import os
 import tempfile
@@ -93,6 +93,7 @@ def strip_world_systems(urdf: str) -> str:
 def _setup(context):
     arm = LaunchConfiguration("arm").perform(context).lower() == "true"
     sensors = LaunchConfiguration("sensors").perform(context).lower() == "true"
+    lidar = LaunchConfiguration("lidar").perform(context).lower() == "true"
     world_systems = LaunchConfiguration("world_systems").perform(context).lower() == "true"
     world = LaunchConfiguration("world").perform(context)
     x, y, yaw = (LaunchConfiguration(k).perform(context) for k in ("x", "y", "yaw"))
@@ -112,7 +113,7 @@ def _setup(context):
         mappings={"sim_gazebo": "true", "controllers_yaml": ctrl_yaml, "robot_yaml": robot_yaml,
                   **({"arm": "true", "arm_yaml": arm_yaml} if arm else {}),
                   "initial_q": " ".join(f"{v:.6f}" for v in q0), "fixed_base": "false", "base_z": str(base_z),
-                  "sensors": str(sensors).lower(), "lidar": "false"},
+                  "sensors": str(sensors).lower(), "lidar": str(lidar).lower()},
     ).toxml()
     if world_systems:
         urdf = strip_world_systems(urdf)
@@ -144,6 +145,7 @@ def generate_launch_description():
         DeclareLaunchArgument("yaw", default_value="0.0"),
         DeclareLaunchArgument("arm", default_value="true"),
         DeclareLaunchArgument("sensors", default_value="false"),
+        DeclareLaunchArgument("lidar", default_value="false"),      # 2D lidar on /scan (hexapod live-scan door centre)
         # true = the world (PX4 server.config) already loads the Sensors + Imu systems: do not add the model's own
         DeclareLaunchArgument("world_systems", default_value="true"),
         OpaqueFunction(function=_setup),
