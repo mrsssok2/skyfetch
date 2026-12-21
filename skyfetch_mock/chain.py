@@ -42,7 +42,8 @@ def drone_phase(sc: dict, seed: int = 0, overrides=None):
 class MockPort:
     """Kinematic hexapod + arm: teleport poses, the held object follows the gripper, servo = exact re-location."""
 
-    def __init__(self, objects: list[dict], cls: str, color, xy=W.HOME, yaw=0.0, drop_after_steps=None):
+    def __init__(self, objects: list[dict], cls: str, color, xy=W.HOME, yaw=0.0, drop_after_steps=None,
+                 fingers_lie=False, knock_on_release=0.0, blind_wrist=False, confirm_tol=0.04):
         self.objects, self.cls, self.color = objects, cls, color
         self.x, self.y, self.yaw, self.t = xy[0], xy[1], yaw, 0.0
         self.a, _ = T.load()
@@ -50,6 +51,8 @@ class MockPort:
         self.held, self.held_b = None, None
         self.drop_after, self.n_hold_steps = drop_after_steps, 0
         self.picked, self.teleports, self.min_obj_gap = [], 0, math.inf
+        self.fingers_lie, self.knock, self.blind, self.confirm_tol = fingers_lie, knock_on_release, blind_wrist, confirm_tol
+        self.dropped = False
 
     def now(self):
         return self.t
@@ -71,6 +74,7 @@ class MockPort:
             self.n_hold_steps += 1
             if self.drop_after is not None and self.n_hold_steps >= self.drop_after:
                 self.held = None                              # injected drop: stays where it was
+                self.dropped = True
                 return
             o = self.objects[self.held]
             o["x"], o["y"] = self._w(self.held_b)
@@ -100,11 +104,12 @@ class MockPort:
                     break
         elif effort > 0 and self.held is not None:
             o = self.objects[self.held]
-            o["x"], o["y"] = gx, gy
+            o["x"], o["y"] = gx + self.knock, gy                # knock_on_release: the object ends displaced
             self.held = None
 
     def fingers(self):
-        w = T.A.PICKABLE[self.cls]["grip_w"] if self.held is not None else 0.0
+        held = self.held is not None or (self.fingers_lie and self.dropped)   # the probe case: fell between the fingers
+        w = T.A.PICKABLE[self.cls]["grip_w"] if held else 0.0
         return [w / 2, w / 2]
 
     def servo(self, cls, prior_xy):
@@ -119,20 +124,46 @@ class MockPort:
                 return {"ok": True, "xy": list(z), "steps": n, "code": "converged"}
         return {"ok": False, "code": "not_seen", "steps": 0, "xy": None}
 
+    def walk(self, pts, yaw, speed):
+        """Kinematic carry walk (0.02 m per 0.25 s); the held object follows unless a drop is injected."""
+        n0 = self.teleports
+        for x, y in FC.steps(pts, 0.02):
+            self.teleport(x, y, yaw)
+            self.t += 0.02 / speed
+        return {"done": True, "max_cmd_speed": speed, "steps": self.teleports - n0}
+
+    def held_check(self, cls):
+        held = self.held is not None and not self.blind
+        return {"held": held, "why": "mock wrist: object between the fingers" if held else "mock wrist: no object"}
+
+    def confirm_put_down(self, cls, aim_xy):
+        if self.blind:
+            return {"ok": False, "why": "mock wrist: nothing seen"}
+        ax, ay = self._w(aim_xy)
+        for o in self.objects:
+            if o["class"] == cls and math.hypot(o["x"] - ax, o["y"] - ay) <= self.confirm_tol:
+                c, s = math.cos(self.yaw), math.sin(self.yaw)
+                dx, dy = o["x"] - self.x, o["y"] - self.y
+                return {"ok": True, "xy": [c * dx + s * dy, -s * dx + c * dy]}
+        return {"ok": False, "why": "mock wrist: not at the put-down spot"}
+
     def measure(self):
         if self.held is None:
             return None
         return (self.held_b[0], self.held_b[1], 0.05)
 
 
-def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, drone_override=None) -> dict:
+def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, drone_override=None, port_kw=None) -> dict:
     t0 = time.time()
-    ov = dict(FLAGS6, **(overrides or {}))
+    ov = dict(FLAGS6, **{k: v for k, v in (overrides or {}).items() if k != "carry_mode"})
     sim, drone = drone_phase(sc, seed, ov)
+    if (overrides or {}).get("carry_mode"):
+        sim.cfg = dict(sim.cfg, fetch_chain=dict(sim.cfg["fetch_chain"], carry_mode=overrides["carry_mode"]))
     if drone_override:
         drone.update(drone_override)
     h = FC.make_handoff(drone, sc["ask"])
-    port = MockPort(sim.objects, sc["ask"]["class"], sc["ask"].get("color"), drop_after_steps=drop_after_steps)
+    kw = dict({"drop_after_steps": drop_after_steps}, **(port_kw or {}))
+    port = MockPort(sim.objects, sc["ask"]["class"], sc["ask"].get("color"), **kw)
     rec = FC.Chain(port, sim.cfg).run(h)
     reported = FETCHED if rec["result"] == "DELIVERED" else rec["result"]
     tgt = (sim.objects[0]["x"], sim.objects[0]["y"]) if sc.get("target") else None

@@ -231,15 +231,45 @@ class Chain:
             return self._finish("FAILED_NO_PATH_HOME", "no route home on the drone's map")
         self.rec["routes"]["carry"] = {"pts": [[round(a, 3), round(b, 3)] for a, b in pts],
                                        "length_m": round(path_length(pts), 3), "putdown_base": [round(v, 3) for v in pose]}
-        if abs(_wrap(pose[2] - yaw)) > 1e-6 and not self._turn(pose[2], holding=True):
-            return self._finish("FAILED_DROPPED", "dropped while turning")
-        if not self._walk(pts, pose[2], self.c["step_carry_m"], self.u["carry_speed_mps"], holding=True):
-            return self._finish("FAILED_DROPPED", "dropped while carrying")
+        if self.c.get("carry_mode", "teleport") == "walk":      # design.md §12.19: the carry walks for real
+            if abs(_wrap(pose[2] - yaw)) > 1e-6:
+                return self._finish("FAILED_NO_PATH_HOME", "walking carry keeps the heading: no put-down pose at it")
+            self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"])
+            if not self.rec["walk"].get("done"):
+                self._ev("walk_incomplete", str({k: v for k, v in self.rec["walk"].items() if k != "rows"}))
+        else:
+            if abs(_wrap(pose[2] - yaw)) > 1e-6 and not self._turn(pose[2], holding=True):
+                return self._finish("FAILED_DROPPED", "dropped while turning")
+            if not self._walk(pts, pose[2], self.c["step_carry_m"], self.u["carry_speed_mps"], holding=True):
+                return self._finish("FAILED_DROPPED", "dropped while carrying")
+        self._phase("held_check")                                # robot's own evidence, before the put-down
+        hc = self.p.held_check(self.cls)
+        self.rec["held_check"] = hc
+        if not hc.get("held"):
+            self._ev("drop_detected", "wrist camera: not held")
+            return self._finish("FAILED_DROPPED", "the wrist look after the carry does not show the object held")
+        self._ev("held_confirmed", hc.get("why", ""))
         self._phase("put_down")
         self._put_down(pl)
+        cf = self.p.confirm_put_down(self.cls, aim)
+        self.rec["put_down_check"] = cf
+        a, _ = T.load()
+        self.p.arm([a.poses["folded"]], 2.0)
         x, y, yaw = self.p.pose()
+        own = None
+        if cf.get("ok") and cf.get("xy") is not None:            # object position by the robot's own estimate
+            c_, s_ = math.cos(yaw), math.sin(yaw)
+            own = (x + c_ * cf["xy"][0] - s_ * cf["xy"][1], y + s_ * cf["xy"][0] + c_ * cf["xy"][1])
+            self.rec["own_estimate_xy"] = [round(own[0], 3), round(own[1], 3)]
         bx, by = x + math.cos(yaw) * self.c["backoff_m"], y + math.sin(yaw) * self.c["backoff_m"]   # away: the object is behind
         self._walk([(x, y), (bx, by)], yaw, self.c["step_out_m"], self.u["speed_mps"])
+        if own is None:
+            self._ev("put_down_unconfirmed", cf.get("why", ""))
+            return self._finish("FAILED_UNCONFIRMED", "the wrist look after the put-down does not find the object")
+        if math.hypot(own[0] - W.HOME[0], own[1] - W.HOME[1]) > W.HOME_RADIUS_M:
+            self._ev("put_down_unconfirmed", "outside the home zone by the robot's own estimate")
+            return self._finish("FAILED_UNCONFIRMED", "object seen outside the home zone")
+        self._ev("put_down_confirmed", f"{own[0]:.3f},{own[1]:.3f}")
         return self._finish("DELIVERED")
 
     def _grasp(self, pl) -> bool:
@@ -266,6 +296,4 @@ class Chain:
         self.p.gripper(GRIP_OPEN)
         self.p.wait(1.0)
         self.p.arm(list(reversed(wps[:ig])), 0.4)               # straight up to the pre-grasp
-        a, _ = T.load()
-        self.p.arm([a.poses["folded"]], 2.0)
         self._ev("put_down", "")

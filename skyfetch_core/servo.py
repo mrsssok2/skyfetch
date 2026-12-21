@@ -44,3 +44,13 @@ def run(rig, cls: str, prior_xy=None, prm=None):
                              arm_reachable=lambda c, xy: T.plan(c, xy)["ok"]).run(cls, prior_xy=prior_xy)
     finally:
         V.CLASS_INFO[cls] = saved
+
+
+def observe(cls: str, depth, K, T_base_opt, prior_xy=None, prm=None):
+    """One gurdy3 observation (unchanged copy) with OUR zone for the class: the S5c look after the put-down."""
+    saved = V.CLASS_INFO[cls]
+    V.CLASS_INFO[cls] = _class_info(cls)
+    try:
+        return V.observe(depth, K, T_base_opt, cls, prm=prm or V.ServoParams(), prior_xy=prior_xy)
+    finally:
+        V.CLASS_INFO[cls] = saved

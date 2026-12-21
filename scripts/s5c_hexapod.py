@@ -19,7 +19,7 @@ sys.path.insert(0, "/home/ubuntu/skyfetch/scripts")
 sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
 import rclpy  # noqa: E402
 
-from s5a_grasp import FINGERS, Rig, ServoRig, model_pose, set_pose  # noqa: E402
+from s5a_grasp import FINGERS, Rig, ServoRig, model_pose, set_pose, walk_carry, wrist_frame  # noqa: E402
 from skyfetch_core import fetch_chain as FC  # noqa: E402
 from skyfetch_core import grasp_topdown as T  # noqa: E402
 from skyfetch_core import servo as SV  # noqa: E402
@@ -38,8 +38,9 @@ def handoff_from_drone_dir(d: str, ask: dict) -> dict:
 
 
 class GazeboPort:
-    def __init__(self, node, base_z, target_name):
-        self.n, self.base_z, self.target = node, base_z, target_name
+    def __init__(self, node, base_z, target_name, out):
+        self.n, self.base_z, self.target, self.out = node, base_z, target_name, out
+        self.walk_rows = []
         self.poses = []                                    # every commanded pose (route clearance report)
         self.teleports = 0
 
@@ -77,6 +78,38 @@ class GazeboPort:
         xy = None if r.obs is None or r.obs.xy is None else [float(v) for v in r.obs.xy]
         return {"ok": bool(r.ok), "code": r.code, "steps": r.steps, "xy": xy}
 
+    def walk(self, pts, yaw, speed):                        # design.md §12.19: real walking (gurdy2 policy)
+        r = walk_carry(self.n, self.target, pts, yaw, speed=speed)
+        self.walk_rows = r.pop("rows")
+        rp = model_pose("gurdy")
+        if rp:
+            self.base_z = rp[2]                            # later teleports (back-off) at the standing height
+        return r
+
+    def held_check(self, cls):
+        import numpy as np
+        from skyfetch_core import held_check as HC
+        d, K, Tm = wrist_frame(self.n)
+        np.save(os.path.join(self.out, "held_check_depth.npy"), d)
+        return HC.check(d, K, Tm, cls, fingers=self.fingers())
+
+    def confirm_put_down(self, cls, aim_xy):
+        import numpy as np
+        cfg = load_yaml("mission.yaml")["fetch_chain"]
+        self.n.arm([SV.view_q(cls)], 2.0)
+        self.n.spin_for(1.0)
+        d, K, Tm = wrist_frame(self.n)
+        np.save(os.path.join(self.out, "put_down_check_depth.npy"), d)
+        o = SV.observe(cls, d, K, Tm, prior_xy=tuple(aim_xy))
+        if not o.ok or o.xy is None:
+            return {"ok": False, "why": f"not observed ({o.reason if hasattr(o, 'reason') else ''})"}
+        err = math.hypot(o.xy[0] - aim_xy[0], o.xy[1] - aim_xy[1])
+        res = {"xy": [float(v) for v in o.xy], "err_m": round(err, 4)}
+        res["ok"] = err <= cfg["confirm_tol_m"]
+        if not res["ok"]:
+            res["why"] = f"seen {err:.3f} m from where it was put"
+        return res
+
     def measure(self):                                     # GROUND TRUTH, report only (slip)
         r, o = model_pose("gurdy"), model_pose(self.target)
         if r is None or o is None:
@@ -103,7 +136,7 @@ def main():
     start = {n: model_pose(n) for n in names}
     w0, s0 = time.time(), node.sim
     rp = model_pose("gurdy")                               # S5c probe: teleport at the MEASURED standing height
-    port = GazeboPort(node, rp[2] if rp else base_z, tname)  # (nominal 0.115 lifted the body 7.5 mm every step)
+    port = GazeboPort(node, rp[2] if rp else base_z, tname, out)  # (nominal 0.115 lifted the body 7.5 mm every step)
     rec = FC.Chain(port, cfg).run(h)
     wall, sim = time.time() - w0, node.sim - s0
     node.spin_for(2.0)
@@ -122,6 +155,7 @@ def main():
     res["min_wall_clearance_truth_m"] = round(min(cl), 3) if cl else None     # footprint edge to the true walls
     res["max_slip_m"] = max(rec["slip"]) if rec["slip"] else None
     res["fingers_end"] = port.fingers()
+    res["walk_rows"] = port.walk_rows
     json.dump(res, open(os.path.join(out, "hexapod.json"), "w"), indent=1, default=str)
     print("RESULT " + json.dumps({k: res.get(k) for k in ("hexapod_sim_s", "hexapod_wall_s", "rtf", "target_final",
                                                           "others_moved_m", "max_slip_m", "min_wall_clearance_truth_m")}

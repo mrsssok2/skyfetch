@@ -34,8 +34,8 @@ def test_mock_chain_reaches_the_expected_outcome(sid):
     if sc["expect"] == "FETCHED":
         assert r["putdown_err_m"] <= 0.3
         names = [p["phase"] for p in r["chain"]["phases"]]
-        assert names == ["nav_out", "servo", "grasp", "carry", "put_down"]   # per-phase timing recorded
-        assert all(p["sim_s"] > 0 for p in r["chain"]["phases"])
+        assert names == ["nav_out", "servo", "grasp", "carry", "held_check", "put_down"]   # per-phase timing recorded
+        assert all(p["sim_s"] > 0 for p in r["chain"]["phases"] if p["phase"] != "held_check")   # mock look: 0 s
     else:
         assert r["picked"] == [] and r["hexapod_sim_s"] == 0.0   # REFUSED: the hexapod never moved, nothing picked
 
@@ -49,14 +49,14 @@ def test_the_hexapod_never_moves_while_the_drone_is_not_landed_and_disarmed():
 
 
 def test_a_drop_while_carrying_is_detected_by_the_fingers_and_never_claimed():
-    r = run_chain(BY_ID["d1_can"], drop_after_steps=5)
+    r = run_chain(BY_ID["d1_can"], drop_after_steps=5, overrides={"carry_mode": "teleport"})
     assert r["chain"]["result"] == "FAILED_DROPPED"
     assert r["reported"] != "FETCHED" and not r["false_claim"]
     assert ("drop_detected" in [e[1] for e in r["chain"]["events"]])
 
 
 def test_slip_is_recorded_after_every_carry_step():
-    r = run_chain(BY_ID["d1_can"])
+    r = run_chain(BY_ID["d1_can"], overrides={"carry_mode": "teleport"})
     c = r["chain"]
     n_carry = len(FC.steps([tuple(p) for p in c["routes"]["carry"]["pts"]], 0.01))   # mission.yaml step_carry_m
     assert len(c["slip"]) >= n_carry and max(c["slip"]) == 0.0                     # kinematic mock: no slip
@@ -106,3 +106,29 @@ def test_the_hexapod_seen_at_home_by_the_drone_does_not_block_its_own_route():
     assert not b[iy * g.w + ix]                               # home stays passable
     jx, jy = g.to_cell(2.0, 2.0)
     assert b[jy * g.w + jx]                                   # a real low object still blocks
+
+
+# ---- design.md §12.19: walking carry + FETCHED only on the robot's own evidence (wrist camera), tests first ----------
+def test_walking_carry_fetches_and_the_claim_rests_on_both_wrist_checks():
+    r = run_chain(BY_ID["d1_can"], overrides={"carry_mode": "walk"})
+    assert r["pass"] and r["reported"] == "FETCHED"
+    ev = [e[1] for e in r["chain"]["events"]]
+    assert "held_confirmed" in ev and "put_down_confirmed" in ev
+    assert ev.index("held_confirmed") < ev.index("put_down") < ev.index("put_down_confirmed")
+    assert r["chain"]["walk"]["max_cmd_speed"] <= 0.08 + 1e-9                 # safety.yaml ugv_carry_max_mps
+
+
+def test_a_drop_during_the_walk_is_caught_by_the_wrist_look_before_the_put_down():
+    r = run_chain(BY_ID["d1_can"], overrides={"carry_mode": "walk"}, port_kw={"drop_after_steps": 5, "fingers_lie": True})
+    assert r["chain"]["result"] == "FAILED_DROPPED" and r["reported"] != "FETCHED"
+    assert "put_down" not in [e[1] for e in r["chain"]["events"]]
+
+
+def test_no_fetched_claim_when_the_object_is_not_seen_after_the_put_down():
+    r = run_chain(BY_ID["d1_can"], overrides={"carry_mode": "walk"}, port_kw={"knock_on_release": 0.10})
+    assert r["chain"]["result"] == "FAILED_UNCONFIRMED" and r["reported"] != "FETCHED"
+
+
+def test_a_held_check_that_cannot_confirm_never_becomes_a_claim():
+    r = run_chain(BY_ID["d1_can"], overrides={"carry_mode": "walk"}, port_kw={"blind_wrist": True})
+    assert r["reported"] != "FETCHED" and r["chain"]["result"] in ("FAILED_DROPPED", "FAILED_UNCONFIRMED")

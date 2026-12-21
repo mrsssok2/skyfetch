@@ -21,6 +21,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import CameraInfo, Image, JointState
+from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool, Float64MultiArray
 from trajectory_msgs.msg import JointTrajectoryPoint
 
@@ -90,6 +91,7 @@ class Rig(Node):
         self.ac = ActionClient(self, FollowJointTrajectory, "/arm_controller/follow_joint_trajectory")
         self.grip = self.create_publisher(Float64MultiArray, "/gripper_controller/commands", 2)
         self.trig = self.create_publisher(Bool, "/wrist_camera/trigger", 2)
+        self.cmd_vel = self.create_publisher(Twist, "/cmd_vel", 10)     # gurdy2 walking policy (S5c carry walk)
         self.depth, self.K = None, None
         self.create_subscription(Image, "/wrist_camera/depth_image", self._depth, 2)
         self.create_subscription(CameraInfo, "/wrist_camera/camera_info",
@@ -209,7 +211,99 @@ def carry(node, name, base_z, step, dist=1.0, direction=(-1.0, 0.0), turn=0.5, y
             "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1), "rows": rows}
 
 
-def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=None):
+def wrist_frame(node):
+    """One triggered wrist depth frame -> (depth, K, T_base_opt) (ServoRig.wrist_view)."""
+    return ServoRig(node, 0.0).wrist_view()
+
+
+def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None):
+    """S5c carry walk with the gurdy2 policy (design.md §12.19): /cmd_vel from skyfetch_core.walk_follow, pose from
+    gz (as for teleports). Logs robot pose + object slip / tilt in the base frame (ground truth, report only)."""
+    from skyfetch_core.walk_follow import Follower
+    f = Follower(pts, speed, yaw_hold, speed_max=0.08)
+    L = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+    # walk probe 2026-12-21: commanded 0.08 m/s (carry limit), the policy made 0.010-0.013 m/s (its own minimum start
+    # speed is 0.09): time out only below the configured slowest acceptable speed
+    min_mps = yaml.safe_load(open("/home/ubuntu/skyfetch/config/mission.yaml"))["fetch_chain"]["carry_walk_min_mps"]
+    timeout_s = timeout_s or L / min_mps + 60.0
+
+    def state():
+        r, o = model_pose("gurdy"), model_pose(name)
+        if r is None:
+            return None, None
+        ob = None
+        if o is not None:
+            b = T.world_to_base((r[0], r[1], r[5]), (o[0], o[1]))
+            ob = (b[0], b[1], o[2] - r[2], o[3], o[4])
+        return r, ob
+    r, o0 = state()
+    t0, w0, rows = node.sim, time.time(), []
+    while node.sim - t0 < timeout_s:
+        r, o = state()
+        if r is None:
+            continue
+        vx, vy, wz = f.cmd(r[0], r[1], r[5])
+        m = Twist()
+        m.linear.x, m.linear.y, m.angular.z = float(vx), float(vy), float(wz)
+        node.cmd_vel.publish(m)
+        rows.append({"t": round(node.sim - t0, 2), "x": round(r[0], 4), "y": round(r[1], 4), "yaw": round(r[5], 4),
+                     "roll": round(r[3], 4), "pitch": round(r[4], 4), "z": round(r[2], 4),
+                     "slip": None if o is None or o0 is None else round(math.dist(o[:3], o0[:3]), 4),
+                     "obj_tilt": None if o is None else round(max(abs(o[3]), abs(o[4])), 4)})
+        if f.done:
+            break
+        node.spin_for(0.1)
+    for _ in range(5):
+        node.cmd_vel.publish(Twist())
+        node.spin_for(0.1)
+    node.spin_for(1.0)
+    r, o = state()
+    dist = sum(math.dist((a["x"], a["y"]), (b["x"], b["y"])) for a, b in zip(rows, rows[1:]))
+    T_ = rows[-1]["t"] if rows else 0.0
+    sl = [x["slip"] for x in rows if x["slip"] is not None]
+    return {"done": f.done, "path_m": round(L, 3), "walked_m": round(dist, 3), "sim_s": round(node.sim - t0, 1),
+            "wall_s": round(time.time() - w0, 1), "mean_speed": round(dist / T_, 4) if T_ else None,
+            "rtf": round((node.sim - t0) / (time.time() - w0), 3),
+            "end_err_m": None if r is None else round(math.hypot(r[0] - pts[-1][0], r[1] - pts[-1][1]), 4),
+            "max_slip": max(sl) if sl else None, "final_slip": None if o is None or o0 is None else round(math.dist(o[:3], o0[:3]), 4),
+            "max_obj_tilt": max([x["obj_tilt"] for x in rows if x["obj_tilt"] is not None] or [None]) if rows else None,
+            "max_body_tilt": max([max(abs(x["roll"]), abs(x["pitch"])) for x in rows] or [0.0]),
+            "min_body_z": min([x["z"] for x in rows] or [0.0]), "rows": rows}
+
+
+def walk_probe(node, name, base_z, out, tag, wps, ig, dist=1.0, direction=(-1.0, 0.0)):
+    """Holding the object: wrist frame (held) -> walk `dist` m -> frame (held after walk) -> lower, open, rise, close
+    (object below, gripper empty) -> frame -> teleport 0.3 m aside -> frame (empty floor). Frames saved as .npy."""
+    import numpy as np
+    res = {}
+
+    def save(k):
+        d, K, Tm = wrist_frame(node)
+        np.save(os.path.join(out, f"{tag}_{k}_depth.npy"), d)
+        np.save(os.path.join(out, f"{tag}_{k}_T.npy"), np.asarray(Tm))
+        res.setdefault("frames", {})[k] = {"K": list(K), "fingers": [node.js.get(j) for j in FINGERS]}
+    save("held")
+    r = model_pose("gurdy")
+    pts = [(r[0], r[1]), (r[0] + direction[0] * dist, r[1] + direction[1] * dist)]
+    res["walk"] = walk_carry(node, name, pts, r[5])
+    save("held_after_walk")
+    node.arm(list(reversed(wps[ig:-1])), 0.4)
+    node.spin_for(0.5)
+    node.gripper(GRIP_OPEN)
+    node.spin_for(1.0)
+    node.arm(wps[ig + 1:], 0.4)
+    node.gripper(GRIP_CLOSE)
+    node.spin_for(1.0)
+    save("dropped_below")
+    r = model_pose("gurdy")
+    set_pose("gurdy", r[0] + 0.3 * math.cos(r[5] + math.pi / 2), r[1] + 0.3 * math.sin(r[5] + math.pi / 2), r[2], r[5])
+    node.spin_for(2.0)
+    save("empty")
+    node.gripper(GRIP_OPEN)
+    return res
+
+
+def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=None, walk_out=None):
     a, robot = T.load()
     off = MODE_OFFSETS[mode][k % 5]
     rec = {"class": obj["class"], "mode": mode, "try": k, "offset": [round(v, 4) for v in off]}
@@ -286,6 +380,11 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=N
     rec["samples"] = {"lift": len(lift_z), "hold": len(hold_z)}
     rec["true_obj_in_base_at_close"] = None if xy_close is None else \
         [round(v, 4) for v in T.world_to_base((pl["x"], pl["y"], pl["yaw"]), xy_close)]
+    if walk_out is not None and rec["outcome"] == "success":
+        rec["walk_probe"] = walk_probe(node, name, base_z, walk_out, f"{obj['class']}_{mode}{k}", wps, ig)
+        node.arm([a.poses["folded"]], 2.0)
+        rec["sim_s"] = round(node.sim - t_lift, 1)
+        return rec, False
     if carry_step is not None and rec["outcome"] == "success":
         rec["carry"] = carry(node, name, base_z, carry_step)
         node.arm(list(reversed(wps[ig:-1])), 0.4)          # put down (S5c put-down motion)
@@ -300,7 +399,8 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=N
 def main():
     out, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5
     modes = (sys.argv[3] if len(sys.argv) > 3 else "A,B").split(",")
-    servo = len(sys.argv) > 4 and sys.argv[4] in ("servo", "probe")
+    servo = len(sys.argv) > 4 and sys.argv[4] in ("servo", "probe", "walk")
+    walk = sys.argv[4:5] == ["walk"]
     probe = [float(v) for v in os.environ.get("PROBE_STEPS", "").split(",") if v] if sys.argv[4:5] == ["probe"] else []
     dev = yaml.safe_load(open(os.environ.get("DEV", "/home/ubuntu/skyfetch/tests/dev/s5a_dev_v1.yaml")))
     if probe:
@@ -326,7 +426,7 @@ def main():
             for mode in modes:
                 for k in range(len(probe) if probe else n):
                     rec, stop = one_try(node, sampler, obj, name, mode, k, base_z, servo=servo,
-                                        carry_step=probe[k] if probe else None)
+                                        carry_step=probe[k] if probe else None, walk_out=out if walk else None)
                     rec["servo_on"] = servo
                     rows.append(rec)
                     fh.write(json.dumps(rec) + "\n")
@@ -335,7 +435,8 @@ def main():
                     print(json.dumps({**{x: rec.get(x) for x in ("class", "mode", "try", "outcome", "lifted", "sank", "knocked",
                                                                  "detail", "fingers_hold")},
                                       **({"servo": {x: sv.get(x) for x in ("code", "steps", "residual", "est_err_m")}} if sv else {}),
-                                      **({"carry": {x: v for x, v in rec["carry"].items() if x != "rows"}} if rec.get("carry") else {})}),
+                                      **({"carry": {x: v for x, v in rec["carry"].items() if x != "rows"}} if rec.get("carry") else {}),
+                                      **({"walk": {x: v for x, v in rec["walk_probe"]["walk"].items() if x != "rows"}} if rec.get("walk_probe") else {})}),
                           flush=True)
                     if stop:
                         break

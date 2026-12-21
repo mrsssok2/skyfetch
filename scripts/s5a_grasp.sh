@@ -11,6 +11,7 @@ N=${N:-5}
 MODES=${MODES:-A,B}
 SERVO=${SERVO:-}                       # SERVO=servo: S5b wrist-camera visual servo before the grasp (flag ugv_visual_servo)
 DEV=${DEV:-tests/dev/s5a_dev_v1.yaml}     # S7 readiness: DEV=tests/dev/s5c_small_box_v1.yaml
+WALK=false; [ "$SERVO" = walk ] && WALK=true   # S5c carry-walk probe: SERVO=walk (hexapod IMU + gurdy2 policy node)
 PROBE_STEPS=${PROBE_STEPS:-}             # S5c carry-slip probe: SERVO=probe PROBE_STEPS=0.02,0.01,0.005 (can, mode A)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s5a_grasp" || exit 1
@@ -46,11 +47,20 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_
      /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \
      --ros-args -r /world/skyfetch_lab/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH && \
-     ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=false > $cin/hexapod.log 2>&1"
+     ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=$WALK > $cin/hexapod.log 2>&1"
 for i in $(seq 120); do dx "ros2 control list_controllers 2>/dev/null | grep -q 'arm_controller.*active'" && break; sleep 1; done
 dx "ros2 control list_controllers" > "$out/controllers.txt" 2>&1 || true
 grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controller not active"; tail -20 "$out/hexapod.log"; exit 5; }
 sleep 8
+if [ $WALK = true ]; then                # as S2c (scripts/s2_smoke.sh walk): IMU bridge + policy node
+  dxd "ros2 run ros_gz_bridge parameter_bridge /imu@sensor_msgs/msg/Imu[gz.msgs.IMU > $cin/bridge_imu.log 2>&1"
+  dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH \
+       && ros2 run gurdy_policy policy_node --ros-args -p model:=/home/ubuntu/skyfetch/models/policy/terrain_dr2_15M.onnx \
+       > $cin/policy.log 2>&1"
+  for i in $(seq 60); do grep -q "policy node: mode=" "$out/policy.log" 2>/dev/null && break; sleep 1; done
+  grep -q "policy node: mode=" "$out/policy.log" || { echo "policy node did not start"; tail -20 "$out/policy.log"; exit 4; }
+  head -2 "$out/policy.log"; sleep 5
+fi
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
 dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
