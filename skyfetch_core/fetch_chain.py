@@ -139,6 +139,9 @@ def yaw_steps(y0: float, y1: float, step: float):
     return [_wrap(y0 + d * k / n) for k in range(1, n + 1)]
 
 
+YAW_CLASSES = ("mini_toolbox",)       # classes whose grasp needs the object's yaw (flag ugv_wrist_yaw)
+
+
 class Chain:
     """One hexapod phase on a port. run(handoff) -> record (result, phases with sim + wall times, slip, routes)."""
 
@@ -147,6 +150,8 @@ class Chain:
         self.p, self.cfg = port, cfg
         self.c, self.u = cfg["fetch_chain"], cfg["ugv"]
         self.doors_u = self.u if flag("ugv_door_crossing", overrides=flags) else None
+        self.wrist_yaw = flag("ugv_wrist_yaw", overrides=flags)              # toolbox handle yaw + re-view
+        self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.rec = {"phases": [], "events": [], "slip": [], "routes": {}}
         self._ph = None
 
@@ -256,7 +261,11 @@ class Chain:
         m = self.p.measure()                         # REPORT ONLY
         if m is not None and self._m0 is not None:
             self.rec["slip"].append(round(math.dist(m, self._m0), 4))
-        ok = T.fingers_apart(self.p.fingers(), self.cls)
+        if self.held_per_class:
+            from skyfetch_core import held_check as HC
+            ok = HC.fingers_match(self.cls, self.p.fingers())
+        else:
+            ok = T.fingers_apart(self.p.fingers(), self.cls)
         if not ok:
             self._ev("drop_detected", "fingers closed")
         return ok
@@ -297,8 +306,18 @@ class Chain:
                 self._ev("servo_failed", s.get("code", ""))
                 return self._finish("FAILED_SERVO", s.get("code", ""))
             aim = tuple(s["xy"])
+            roll = 0.0
+            if self.wrist_yaw and self.cls in YAW_CLASSES:
+                self._phase("wrist_yaw")
+                wy = self.p.wrist_yaw(self.cls, aim)
+                self.rec["wrist_yaw"] = wy
+                if not wy.get("ok"):
+                    self._ev("yaw_unknown", wy.get("why", ""))
+                    return self._finish("FAILED_YAW_UNKNOWN", wy.get("why", ""))
+                roll = float(wy["roll"])
+            self.rec["grasp_plan_roll"] = roll
             self._phase("grasp")
-            pl = T.plan(self.cls, aim)
+            pl = T.plan(self.cls, aim, roll=roll)
             if not pl["ok"]:
                 return self._finish("FAILED_NO_GRASP_PLAN", pl["reason"])
             if self._grasp(pl):
@@ -332,7 +351,7 @@ class Chain:
             if not self._walk(pts, pose[2], self.c["step_carry_m"], self.u["carry_speed_mps"], holding=True):
                 return self._finish("FAILED_DROPPED", "dropped while carrying")
         self._phase("held_check")                                # robot's own evidence, before the put-down
-        hc = self.p.held_check(self.cls)
+        hc = self.p.held_check(self.cls, per_class=self.held_per_class)
         self.rec["held_check"] = hc
         if not hc.get("held"):
             self._ev("drop_detected", "wrist camera: not held")

@@ -213,6 +213,23 @@ def carry(node, name, base_z, step, dist=1.0, direction=(-1.0, 0.0), turn=0.5, y
             "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1), "rows": rows}
 
 
+def wrist_yaw_with_review(node, base_z, cls, aim):
+    """Toolbox handle yaw (flag ugv_wrist_yaw): read at the servo view; partial / unsure -> move the arm to the pose
+    aimed at the measured object (toolbox_yaw.review_q) and read again; still partial -> refuse (user 2026-12-21)."""
+    from skyfetch_core import toolbox_yaw as TY
+
+    def review():
+        q = TY.review_q(cls, aim)
+        if q is None:
+            return None
+        node.arm([q], 2.0)
+        node.spin_for(1.0)
+        return ServoRig(node, base_z).wrist_view()
+    dec = TY.decide_with_review(lambda: ServoRig(node, base_z).wrist_view(), review, cls, aim)
+    dec["review_q"] = TY.review_q(cls, aim) if dec.get("views") == 2 else None
+    return dec
+
+
 def wrist_frame(node):
     """One triggered wrist depth frame -> (depth, K, T_base_opt) (ServoRig.wrist_view)."""
     return ServoRig(node, 0.0).wrist_view()
@@ -406,14 +423,16 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=N
     roll = 0.0
     if os.environ.get("UGV_WRIST_YAW") == "true" and obj["class"] == "mini_toolbox":   # flag ugv_wrist_yaw
         from skyfetch_core import toolbox_yaw as TY
-        dep, K, Tm = ServoRig(node, base_z).wrist_view()
-        dec = TY.decide(dep, K, Tm, obj["class"], xy_hint=aim)
+        dec = wrist_yaw_with_review(node, base_z, obj["class"], aim)
         rec["wrist_yaw"] = {k2: v for k2, v in dec.items()}
         rp2, op2 = model_pose("gurdy"), model_pose(name)
         if rp2 and op2 and dec.get("yaw_est") and dec["yaw_est"].get("yaw") is not None:
             true_base = (op2[5] - rp2[5]) % math.pi            # handle axis in base_link (period 180 deg)
             rec["wrist_yaw"]["true_base"] = round(true_base, 4)
             rec["wrist_yaw"]["err_deg"] = round(math.degrees(TY.circ_err(dec["yaw_est"]["yaw"], true_base, math.pi)), 2)
+            f1 = (dec.get("first") or {}).get("yaw_est") or {}
+            if f1.get("yaw") is not None:
+                rec["wrist_yaw"]["first_err_deg"] = round(math.degrees(TY.circ_err(f1["yaw"], true_base, math.pi)), 2)
         if not dec["ok"]:
             rec["outcome"], rec["detail"] = "error", f"refused: {dec['why']}"
             node.arm([a.poses["folded"]], 2.0)

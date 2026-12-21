@@ -7,6 +7,9 @@
 #   scripts/s5c_chain.sh SCENARIO_ID [DEV_YAML]       -> results/s5c/<id>_<ts>/{drone,hexapod,chain_report.json}
 #   DRONE_ONLY=true: stop after the drone phase (its run_report.json)
 #   CHAIN_YOLO=false CHAIN_LOW_OBST=false: camera off (geometric target camera, S3 style; diagnostic run C)
+#   Forced on since 2026-12-21 (user; held-out procedure design.md §12.20): detector_stop_on_return (drone),
+#   ugv_wrist_yaw + held_check_per_class (hexapod). CHAIN_DET_STOP_RETURN / CHAIN_WRIST_YAW / CHAIN_HELD_PER_CLASS=false
+#   only for diagnostics.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SID=${1:?scenario id}; DEV=${2:-tests/dev/s5c_dev_v1.yaml}
@@ -22,7 +25,8 @@ PY
 t0=$(date +%s)
 set +e
 OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=${CHAIN_YOLO:-true} LOW_OBST=${CHAIN_LOW_OBST:-true} DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
-  SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true scripts/s3_run.sh explore > "$out/drone.log" 2>&1
+  SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true DET_STOP_RETURN=${CHAIN_DET_STOP_RETURN:-true} \
+  scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
 set -e
 echo "drone phase rc=$rc1 wall_s=$(( $(date +%s) - t0 ))"; tail -15 "$out/drone.log" | cut -c1-400
@@ -54,7 +58,8 @@ rc2=0
 if [ "$go" = go ]; then
   t1=$(date +%s)
   set +e
-  UGV_DOOR_CROSSING=true scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
+  UGV_DOOR_CROSSING=true UGV_WRIST_YAW=${CHAIN_WRIST_YAW:-true} HELD_PER_CLASS=${CHAIN_HELD_PER_CLASS:-true} \
+    scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   set -e
   echo "hexapod phase rc=$rc2 wall_s=$(( $(date +%s) - t1 ))"; tail -8 "$out/hexapod.log" | cut -c1-1500

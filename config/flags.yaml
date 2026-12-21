@@ -20,3 +20,4 @@ ugv_wrist_yaw: false  # mini_toolbox: handle axis from the wrist camera (gurdy3 
 detector_low_priority: false  # YOLO inference thread at nice +10 with 1 onnxruntime thread, so PX4 SITL / Gazebo get the CPU first (results 5.16: PX4 missed IMU samples under YOLO load); off = normal priority, 2 threads
 detector_stop_on_return: false  # no YOLO inference once the mission returns / lands (target confirmed or search over; pad/home detections are ignored anyway); off = inference until the drone has landed
 diag_skip_inference: false  # DIAGNOSTIC ONLY (results 5.17 run A): camera frames flow but the detector is never called, so the mission finds nothing; off = normal
+held_check_per_class: false  # held check per class: finger joints within 3 mm of the object's known half-width + a per-class wrist-view rule (dev-tuned); off = fingers apart + the can/extinguisher view rule for every class

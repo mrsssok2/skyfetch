@@ -112,8 +112,35 @@ class MockPort:
 
     def fingers(self):
         held = self.held is not None or (self.fingers_lie and self.dropped)   # the probe case: fell between the fingers
-        w = T.A.PICKABLE[self.cls]["grip_w"] if held else 0.0
-        return [w / 2, w / 2]
+        if not held:
+            return [0.0, 0.0]
+        from skyfetch_core import held_check as HC
+        return [HC.HALF_WIDTH[self.cls]] * 2                 # closed on the object at its known width
+
+    def wrist_yaw(self, cls, aim_xy):
+        """Kinematic wrist: render the true object (wrist_sim) at the servo view and at the review pose."""
+        import numpy as np
+        from skyfetch_core import toolbox_yaw as TY
+        from skyfetch_core import wrist_sim as WS
+        from skyfetch_core import servo as SV
+        o = [o for o in self.objects if o["class"] == cls and (not self.color or o.get("color") == self.color)][0]
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        dx, dy = o["x"] - self.x, o["y"] - self.y
+        bx, by = c * dx + s * dy, -s * dx + c * dy
+        yb = math.radians(o.get("yaw_deg", 0.0)) - self.yaw
+        a, robot = T.load()
+        gz = T.A.ground_z(robot)
+
+        def frame(q):
+            Tm = T.A.T_base_wrist_optical(a, np.array(q, float))
+            sh = [{"box": (bx - 0.06, bx + 0.06, by - 0.025, by + 0.025, gz, gz + 0.06), "yaw": yb, "about": (bx, by)},
+                  {"box": (bx - 0.04, bx + 0.04, by - 0.01, by + 0.01, gz + 0.085, gz + 0.095), "yaw": yb, "about": (bx, by)},
+                  {"box": (bx - 0.04, bx - 0.03, by - 0.01, by + 0.01, gz + 0.06, gz + 0.085), "yaw": yb, "about": (bx, by)},
+                  {"box": (bx + 0.03, bx + 0.04, by - 0.01, by + 0.01, gz + 0.06, gz + 0.085), "yaw": yb, "about": (bx, by)}]
+            return WS.render(Tm, sh, gz, noise=0.002, rng=np.random.default_rng(0)), WS.intrinsics(), Tm
+        self.t += 3.0
+        return TY.decide_with_review(lambda: frame(SV.view_q(cls)), lambda: None if TY.review_q(cls, aim_xy) is None else frame(TY.review_q(cls, aim_xy)),
+                                    cls, tuple(aim_xy))
 
     def servo(self, cls, prior_xy):
         px, py = self._w(prior_xy)
@@ -171,7 +198,7 @@ class MockPort:
             self.t += 0.02 / speed
         return {"done": True, "max_cmd_speed": speed, "steps": self.teleports - n0}
 
-    def held_check(self, cls):
+    def held_check(self, cls, per_class=False):
         held = self.held is not None and not self.blind
         return {"held": held, "why": "mock wrist: object between the fingers" if held else "mock wrist: no object"}
 

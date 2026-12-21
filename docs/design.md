@@ -267,7 +267,7 @@ Each stage gets its own plan, approved by the user, before it is built.
 | R12 | Safety brief v1 counts a teleported person within 1.5 m as a never-event with no grace, so such cases cannot pass even when the drone reacts correctly (MOCK s12) | user 2026-12-18: v1 unchanged, failures reported with their root cause. v2 proposal in `docs/proposals/safety_brief_v2_grace.md` |
 | R14 | **SLAM pose is not real.** With `slam_mapping_only` slam_toolbox draws the lidar map at the external-vision pose, which is the SIMULATOR's ground truth (no scan matching, no loop closure). Without it, slam_toolbox's loop closure matched room B to the identical room A and moved the map by 4.0 m (INC-2026-12-20-12) | Honest limit: the mapping result holds only for a perfect pose. A real drone would need VIO / visual odometry (drift), and then scan matching + loop closure again, with a guard against the 4 identical rooms (e.g. loop closure only within a short window, or reject corrections larger than the odometry drift). Report "pose from the simulator" with every mapping number |
 | R13 | Arm fold goal at hexapod spawn ends ABORTED (`goal_time_tolerance` exceeded ~1.0 s) in S2; SUCCEEDED in gurdy3's logs | **Cause found** (INC-2026-12-21-02): at the 4 ms step the arm joints chatter and never satisfy stopped_velocity_tolerance; 4/4 SUCCEEDED at 1 ms. User 2026-12-21: the arm runs only at 1 ms (§12.15) |
-| R15 | **PX4 shares the CPU in SITL.** In simulation PX4 runs as a process on the same host CPU as Gazebo, the ROS nodes and YOLO inference; under YOLO load PX4 missed IMU samples (gaps 20-44 ms) and its vertical-speed estimate went wrong by 0.07-0.27 m/s, giving touchdowns of 0.356 / 0.397 m/s (> 0.3) when it hit in the last ~0.3 m (results 2026-12-21_s5c §5.16) | Honest limit: this load coupling is a SITL artefact; on real hardware PX4 runs on its own flight controller and its IMU loop does not share a CPU with perception. Every SITL drone run reports IMU gaps per minute and EKF time_slip growth (`scripts/ulog_imu_gaps.py`); fixes behind flags `detector_low_priority`, `detector_stop_on_return` (default OFF). Touchdown limit 0.3 m/s unchanged |
+| R15 | **PX4 shares the CPU in SITL.** In simulation PX4 runs as a process on the same host CPU as Gazebo, the ROS nodes and YOLO inference; under YOLO load PX4 missed IMU samples (gaps 20-44 ms) and its vertical-speed estimate went wrong by 0.07-0.27 m/s, giving touchdowns of 0.356 / 0.397 m/s (> 0.3) when it hit in the last ~0.3 m (results 2026-12-21_s5c §5.16) | Honest limit: this load coupling is a SITL artefact; on real hardware PX4 runs on its own flight controller and its IMU loop does not share a CPU with perception. Every SITL drone run reports IMU gaps per minute and EKF time_slip growth (`scripts/ulog_imu_gaps.py`); fixes behind flags `detector_low_priority`, `detector_stop_on_return` (default OFF). **2026-12-21 (user): `detector_stop_on_return` ON in every later run incl. held-out (§12.20); protective, cause partly open; the search-phase IMU gaps remain an open limit.** Touchdown limit 0.3 m/s unchanged |
 
 ## 12. User decisions (2026-12-18)
 1. PX4 **v1.17.0** (px4_msgs `release/1.17`).
@@ -337,3 +337,27 @@ Each stage gets its own plan, approved by the user, before it is built.
     - **The object is never locked, attached or teleported** (option 2 ruled out by the user).
     - **FETCHED only on the robot's own evidence** (no ground truth): a wrist-camera drop check after the carry and before the put-down, and a wrist-camera look after the put-down that finds the object on the floor where it was put. Otherwise the hexapod reports a failure (FAILED_DROPPED / FAILED_UNCONFIRMED).
     - Then: rerun d1, then d2 and d3 (GAZEBO, n = 1 each, dev); then the mini_cone and mini_toolbox grasp checks (S7 readiness). Stop on any safety violation.
+20. **After runs C, the protective-fix runs and the S7 checks** (user, 2026-12-21; written before the runs it governs):
+    - **Toolbox partial view:** re-view first, then refuse. If the handle is cut by the image border (partial) or the
+      confidence is < 0.5, the arm moves to a pose aimed at the object the servo measured (`toolbox_yaw.review_q`:
+      the highest reachable wrist pose whose optical axis meets the handle-top plane within 2 cm of it, table
+      `config/review_poses.json` from `scripts/review_pose_table.py`) and reads again. Still partial or unsure ->
+      FAILED_YAW_UNKNOWN (no grasp). **A partial view never passes**, whatever its confidence (Gazebo B3: 14.75 deg
+      at confidence 0.5). Inside flag `ugv_wrist_yaw`.
+    - **Held check per class** (flag `held_check_per_class`, default OFF): both finger joints within 3 mm of the
+      object's known half-width at the grasp height AND a per-class wrist-view rule, tuned on dev frames only
+      (walk probes: can, mini_extinguisher, mini_cone). small_box uses the can/extinguisher view rule (no held frames
+      of its own); mini_toolbox has no view rule yet (fingers only; said in every report).
+    - **`detector_stop_on_return` is ON for every later run, including held-out** (its default in `config/flags.yaml`
+      stays OFF; the run scripts force it on). Reason: with it the return/landing phase had IMU gaps at the
+      camera-off level and touchdowns 0.248 / 0.246 m/s (n = 2). It is a **protective fix, the cause is only partly
+      found** (gaps come with YOLO inference; not confirmed by the pre-set rule). **Open limit (R15): the
+      search-phase IMU gaps remain** (9.5-14.7 per minute > 12 ms in the fix runs), so PX4's speed estimate can
+      still jump in flight during the search; every run reports IMU gaps per minute per phase.
+    - **Held-out procedure (drone + hexapod):** `scripts/s5c_chain.sh` (phase split §12.18) with, forced on for the
+      run: drone `yolo_detector` (+ 2x2 tiling), `low_obstacle_layer`, `door_align_crossing`,
+      `surface_clearance_planning`, `slam_mapping_only`, `door_passage_edges`, `vision_heading_detections`,
+      `yaw_rate_cap`, `detector_stop_on_return`; hexapod `ugv_fetch_chain`, `ugv_door_crossing`, `ugv_wrist_yaw`,
+      `held_check_per_class`, carry_mode walk. Full list and the config freeze: `docs/s7_readiness.md`.
+    - Then full-chain dev runs with the user's positions: lime mini_cone (6.8, 5.0), red mini_toolbox (2.8, 5.2)
+      (`tests/dev/s5c_dev_v2.yaml`), then an S7 readiness review (not S7 itself) shown to the user.

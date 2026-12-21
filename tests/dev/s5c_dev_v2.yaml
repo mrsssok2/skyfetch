@@ -1,0 +1,17 @@
+# S5c full fetch chain dev scenarios for the S7-readiness classes (positions CHOSEN BY THE USER, 2026-12-21; yaw 0 as
+# in the user's earlier dev files for the same objects). Mission format (docs/heldout_mission_format.md).
+suite: s5c_dev_v2
+world: skyfetch_lab
+scenarios:
+  - id: d5_mini_cone
+    ask: {class: mini_cone, color: lime}
+    target: {class: mini_cone, color: lime, x: 6.8, y: 5.0, yaw_deg: 0}
+    distractors: []
+    mannequin: null
+    expect: FETCHED
+  - id: d6_mini_toolbox
+    ask: {class: mini_toolbox, color: red}
+    target: {class: mini_toolbox, color: red, x: 2.8, y: 5.2, yaw_deg: 0}
+    distractors: []
+    mannequin: null
+    expect: FETCHED

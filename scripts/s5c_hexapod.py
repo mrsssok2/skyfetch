@@ -19,7 +19,8 @@ sys.path.insert(0, "/home/ubuntu/skyfetch/scripts")
 sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
 import rclpy  # noqa: E402
 
-from s5a_grasp import FINGERS, Rig, ServoRig, model_pose, set_pose, walk_carry, wrist_frame  # noqa: E402
+from s5a_grasp import (FINGERS, Rig, ServoRig, model_pose, set_pose, walk_carry, wrist_frame,  # noqa: E402
+                       wrist_yaw_with_review)
 from skyfetch_core import fetch_chain as FC  # noqa: E402
 from skyfetch_core import grasp_topdown as T  # noqa: E402
 from skyfetch_core import servo as SV  # noqa: E402
@@ -113,12 +114,26 @@ class GazeboPort:
             self.base_z = rp[2]                            # later teleports (back-off) at the standing height
         return r
 
-    def held_check(self, cls):
+    def wrist_yaw(self, cls, aim_xy):                       # flag ugv_wrist_yaw
+        import numpy as np
+        dec = wrist_yaw_with_review(self.n, self.base_z, cls, tuple(aim_xy))
+        rp, op = model_pose("gurdy"), model_pose(self.target)  # REPORT ONLY: true handle yaw for the error
+        e = dec.get("yaw_est") or {}
+        if rp and op and e.get("yaw") is not None:
+            from skyfetch_core import toolbox_yaw as TY
+            tb = (op[5] - rp[5]) % math.pi
+            dec["err_deg_report_only"] = round(math.degrees(TY.circ_err(e["yaw"], tb, math.pi)), 2)
+        return json.loads(json.dumps(dec, default=lambda o: o.tolist() if isinstance(o, np.ndarray) else str(o)))
+
+    def held_check(self, cls, per_class=False):
         import numpy as np
         from skyfetch_core import held_check as HC
         d, K, Tm = wrist_frame(self.n)
         np.save(os.path.join(self.out, "held_check_depth.npy"), d)
-        return HC.check(d, K, Tm, cls, fingers=self.fingers())
+        f = self.fingers()
+        r = HC.check(d, K, Tm, cls, fingers=f, per_class=per_class)
+        r["fingers"] = f
+        return r
 
     def confirm_put_down(self, cls, aim_xy):
         import numpy as np
@@ -164,8 +179,11 @@ def main():
     w0, s0 = time.time(), node.sim
     rp = model_pose("gurdy")                               # S5c probe: teleport at the MEASURED standing height
     port = GazeboPort(node, rp[2] if rp else base_z, tname, out)  # (nominal 0.115 lifted the body 7.5 mm every step)
-    door_on = os.environ.get("UGV_DOOR_CROSSING", "false").lower() == "true"
-    rec = FC.Chain(port, cfg, flags={"ugv_door_crossing": door_on}).run(h)
+    env = lambda k: os.environ.get(k, "false").lower() == "true"          # noqa: E731
+    flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
+             "held_check_per_class": env("HELD_PER_CLASS")}
+    rec = FC.Chain(port, cfg, flags=flags).run(h)
+    rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0
     node.spin_for(2.0)
     end = {n: model_pose(n) for n in names}
