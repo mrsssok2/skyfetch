@@ -2,7 +2,8 @@
 
 render(T_base_opt, objects, ground_z) -> HxW float32 depth (optical z, m; inf = nothing within the clip), like the
 gurdy wrist camera (arm.yaml wrist_camera: 320x240, hfov 1.2, clip 0.07-1.0 m): floor plane z = ground_z in base_link,
-plus vertical cylinders {"cyl": (x, y, radius, height)} and boxes {"box": (x0, x1, y0, y1, z0, z1)} in base_link.
+plus vertical cylinders {"cyl": (x, y, radius, height)} and boxes {"box": (x0, x1, y0, y1, z0, z1)} in base_link
+(optional "yaw" + "about": (x, y): the box turned by yaw about that vertical axis).
 """
 from __future__ import annotations
 
@@ -48,8 +49,16 @@ def render(T_base_opt, objects, ground_z: float, width=W_, height=H_, hfov=HFOV,
             else:
                 x0, x1, y0, y1, z0, z1 = ob["box"]
                 lo, hi = np.array([x0, y0, z0]), np.array([x1, y1, z1])
-                inv = 1.0 / d
-                t1, t2 = (lo - o) * inv, (hi - o) * inv
+                ob_o, ob_d = o, d
+                if ob.get("yaw"):                       # rays into the box frame: rotate by -yaw about `about`
+                    ax, ay = ob["about"]
+                    c, s = math.cos(-ob["yaw"]), math.sin(-ob["yaw"])
+                    Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+                    piv = np.array([ax, ay, 0.0])
+                    ob_o = Rz @ (o - piv) + piv
+                    ob_d = d @ Rz.T
+                inv = 1.0 / ob_d
+                t1, t2 = (lo - ob_o) * inv, (hi - ob_o) * inv
                 tmin = np.nanmax(np.minimum(t1, t2), axis=1)
                 tmax = np.nanmin(np.maximum(t1, t2), axis=1)
                 hit = (tmax >= np.maximum(tmin, 0)) & (tmin > 0)

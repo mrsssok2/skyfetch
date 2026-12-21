@@ -357,7 +357,9 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=N
     rec = {"class": obj["class"], "mode": mode, "try": k, "offset": [round(v, 4) for v in off]}
     node.gripper(GRIP_OPEN)
     rec["fold"] = node.arm([a.poses["folded"]], 2.0)
-    set_pose(name, obj["x"], obj["y"], 0.0, 0.0)
+    obj_yaw = float(obj.get("yaws", [0.0] * 5)[k % len(obj.get("yaws", [0.0]))])   # deg, the dev file's per-try yaw
+    set_pose(name, obj["x"], obj["y"], 0.0, math.radians(obj_yaw))
+    rec["object_yaw_deg"] = obj_yaw
     pl = T.place(obj, estimate_offset=off)
     rec["placement"] = {k2: (round(v, 4) if isinstance(v, float) else v) for k2, v in pl.items()}
     set_pose("gurdy", pl["x"], pl["y"], base_z, pl["yaw"])
@@ -401,7 +403,23 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=N
             node.arm([a.poses["folded"]], 2.0)
             return rec, False
         aim = tuple(sres.obs.xy)
-    p = T.plan(obj["class"], aim)
+    roll = 0.0
+    if os.environ.get("UGV_WRIST_YAW") == "true" and obj["class"] == "mini_toolbox":   # flag ugv_wrist_yaw
+        from skyfetch_core import toolbox_yaw as TY
+        dep, K, Tm = ServoRig(node, base_z).wrist_view()
+        dec = TY.decide(dep, K, Tm, obj["class"], xy_hint=aim)
+        rec["wrist_yaw"] = {k2: v for k2, v in dec.items()}
+        rp2, op2 = model_pose("gurdy"), model_pose(name)
+        if rp2 and op2 and dec.get("yaw_est") and dec["yaw_est"].get("yaw") is not None:
+            true_base = (op2[5] - rp2[5]) % math.pi            # handle axis in base_link (period 180 deg)
+            rec["wrist_yaw"]["true_base"] = round(true_base, 4)
+            rec["wrist_yaw"]["err_deg"] = round(math.degrees(TY.circ_err(dec["yaw_est"]["yaw"], true_base, math.pi)), 2)
+        if not dec["ok"]:
+            rec["outcome"], rec["detail"] = "error", f"refused: {dec['why']}"
+            node.arm([a.poses["folded"]], 2.0)
+            return rec, False
+        roll = dec["roll"]
+    p = T.plan(obj["class"], aim, roll=roll)
     if not p["ok"]:
         rec["outcome"], rec["detail"] = "error", f"no top-down plan at {aim}: {p['reason']}"
         node.arm([a.poses["folded"]], 2.0)

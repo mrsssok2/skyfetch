@@ -279,12 +279,49 @@ violation). Found from the saved ulogs (no new runs):
   and IMU (sensor_combined) around the drop; whether ev_bridge sends a position variance; EKF2_EVP_NOISE 0.1 m vs a
   noise-free simulated EV.
 
-### 5.15 mini_toolbox wrist yaw (host only so far)
-- gurdy3 `wrist_yaw.py` copied unchanged (sha256 87620f6f...); `skyfetch_core/toolbox_yaw.py` (best_roll adapted from
-  gurdy3 grasp_test, refuse below confidence 0.5); `grasp_topdown.plan(..., roll)`; grasp height 0.09 (gurdy3);
-  wrist_sim rotated boxes; flag `ugv_wrist_yaw` (default OFF). Tests written first (tests/test_toolbox_yaw.py).
-- View pose: with the S7 search rule (full view at 7 cm), 0 poses pass: the 12 cm body 7 cm off is cut by the image
-  border at every pose. Search rerun with the rule written in skyfetch_core/servo.py (detected at 7 cm, full view
-  within 2 cm) plus the handle yaw within 3 deg at 12 yaws.
-- Gazebo check (red mini_toolbox at (2.8, 5.2), n=5 at 2 cm + n=5 at 7 cm) and the mini_cone carry walk: NOT RUN
-  (stopped on the touchdown violation).
+### 5.15 mini_toolbox wrist yaw (HOST only; Gazebo check NOT RUN)
+- gurdy3 `wrist_yaw.py` copied unchanged (sha256 87620f6f..., a test compares it with gurdy3 HEAD);
+  `skyfetch_core/toolbox_yaw.py`: `best_roll` / `finger_axis_xy` adapted from gurdy3 grasp_test (provenance); the grasp
+  is refused below confidence 0.5 (never guessed). `grasp_topdown.plan(..., roll)`; grasp height 0.09 (gurdy3: tips
+  1 cm above the body top); wrist_sim renders rotated boxes; flag `ugv_wrist_yaw` (default OFF). Tests written first.
+- View pose: the S7 rule (full view at 7 cm) passes 0 poses (the 12 cm body 7 cm off is cut by the border at every
+  pose). With the rule written in skyfetch_core/servo.py (detected at 7 cm, full view and error <= ERR_MAX within 2 cm)
+  plus the handle yaw within 3 deg at 12 yaws: 145 poses pass; chosen [0, 1.95, -2.1, -1.2, 0] (5 of 6 axis neighbours
+  pass, max error 2.9 mm). Search time 21 min (host).
+- Synthetic frames (MOCK, 2 mm noise): handle yaw within 3 deg at 12 yaws x (zone, 2 cm in 4 directions); roll puts the
+  closing axis within 3 deg of across the bar at 18 yaws, plan feasible; servo -> yaw -> plan chain passes at 0 / 2 /
+  7 cm in 8 directions with 8 different yaws. 364 host tests.
+- Gazebo runner wired (`UGV_WRIST_YAW=true`; per-try object yaw from the dev file; the yaw error vs truth is recorded,
+  never used). Dev file `tests/dev/s5c_mini_toolbox_v1.yaml`: the user's red mini_toolbox at (2.8, 5.2), yaws 0 / 37 /
+  74 / 111 / 148 deg (test design, not a position); robot placement checked for all 10 tries (clearance 0.94-1.01 m).
+- Gazebo check and the mini_cone carry walk: NOT RUN (no Gazebo until the touchdown cause is found).
+
+### 5.16 Fast touchdowns: investigation from the saved logs (user 2026-12-21; no new runs)
+All 20 saved landings with a ulog (10 S3/S4 explore runs, 10 S5c drone phases) compared.
+1. **Range sensor / terrain: ruled out.** No distance_sensor topic in any log; cs_rng_hgt, cs_rng_terrain, cs_opt_flow,
+   cs_opt_flow_terrain = 0 for the whole flight; dist_bottom_valid = 0. Only ground effect (cs_gnd_effect) switches
+   on, ~0.6 s after AUTO_LAND, in every landing (good and bad).
+2. **Hexapod stand-in: no evidence.** The uav_ugv minimum (1.56-1.58 vs 2.0 m) is during exploration (EXPLORE_LOOK /
+   GO), not the landing. The stand-in is a static model that no drone sensor uses for its estimate (EV = simulator pose,
+   no range sensor, baro = altitude). The same estimator events occur without it (S4 YOLO runs, see 3).
+3. **What differs: missed IMU samples in PX4.** The estimate-lag event (PX4 height 5-13 cm above the vision height,
+   est vz 0.08-0.19 m/s slower than the vision speed) is in 5 of 10 S5c drone phases and 0 of 10 S3/S4 landings;
+   whether it breaks the limit depends on the height where it hits: at 0.6-1.0 m (d1 133547, d2 151902, d1 180120) the
+   estimate recovers before the floor (0.19-0.25 m/s); at <= 0.3 m (d2 / d3 180355 / 180654) it does not (0.356 / 0.397).
+   - In flight, sensor_combined (PX4's IMU stream, 4 ms) has gaps > 20 ms: 7 of 8 runs without YOLO have none (one
+     run has 3); YOLO runs 0.9-15.7 per minute (8 of 12 runs with gaps > 0).
+   - After an IMU gap > 20 ms (n = 41, all runs) the error of PX4's vz vs the vision speed changes by median 0.072 m/s
+     within 0.5 s (66 % > 0.04); at random moments without a gap (n = 504) median 0.007 m/s (5 % > 0.04).
+   - d3: IMU gap at 109.12 s -> est vz 0.232 -> 0.171 m/s from 109.27 s, before any thrust or accelerometer change ->
+     motors 0.735 -> 0.714 -> the drone speeds up to 0.397 m/s. d2: gap 128.82 s -> drop from 128.97 s, same sequence.
+   - Also ruled out: one-sided baro innovations (ground-effect deadzone; 13-21 per landing in EVERY run, same sizes;
+     with 3.5 m baro noise the gain is far too small); the EKF time_slip as an EV timestamp error (constant slip
+     ~220 ms during the clean part of the descent gives no offset).
+   - **Confirmed chain (from the logs):** IMU samples missing in PX4 -> vz estimate error 0.07-0.27 m/s -> PX4 cuts thrust
+     to correct it -> in the last ~0.3 m the touchdown is too fast.
+   - **NOT confirmed: why PX4 misses IMU samples.** Gaps appear almost only with the camera + YOLO 2x2 tiling (about
+     five inferences per frame, 5 Hz, 2 onnxruntime threads); host CPU 45-63 % busy, load ~7 of 12 CPUs during d3. In
+     every saved run camera rendering and inference were on together, so the logs cannot separate them. No incident
+     logged.
+4. Setpoint stream log: wall time (monotonic) is now recorded next to sim time; the report shows gaps on both clocks
+   and the count of sends that got a frozen sim-clock stamp (tests).

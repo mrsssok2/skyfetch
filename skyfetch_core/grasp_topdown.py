@@ -45,7 +45,10 @@ def load():
 # zone exists; at 3.5 cm the tips clear the floor by 9 mm and the pads still cover the box from 0.9 to 5 cm.
 GRASP_H = {"small_box": 0.035,
            # mini_cone (2026-12-21): tips 6 mm above the 6 cm-wide lower step (top 0.039), pads on the middle cylinder
-           "mini_cone": 0.065}
+           "mini_cone": 0.065,
+           # mini_toolbox (2026-12-21): gurdy3 PICKABLE grasp_h, pads on the handle bar (0.085-0.095), tips 1 cm above
+           # the body top (0.06); the generic rule (top - 2 cm = 0.075) would put the tips into the body
+           "mini_toolbox": 0.09}
 
 
 def grasp_h(cls: str) -> float:
@@ -73,7 +76,7 @@ def zone(cls: str) -> tuple:
     return _CACHE[("zone", cls)]
 
 
-def plan(cls: str, xy_body) -> dict:
+def plan(cls: str, xy_body, roll: float = 0.0) -> dict:
     """Top-down waypoints for the object at body-frame xy (on the floor). waypoints[0] = pre-grasp, descent, grasp at
     i_grasp, then the lift. Every waypoint within the joint limits and collision free (gurdy3 capsule model)."""
     a, robot = load()
@@ -85,12 +88,12 @@ def plan(cls: str, xy_body) -> dict:
         [g + [0, 0, LIFT * k / N_STEPS] for k in range(1, N_STEPS + 1)]
     qs = []
     for t in targets:
-        q = A.ik(a, t, APPROACH, 0.0, elbow_up=True)
+        q = A.ik(a, t, APPROACH, roll, elbow_up=True)
         if q is None or not A.within_limits(a, q) or not A.collision_free(a, q, robot, gz, opening=opening):
             return {"ok": False, "reason": f"waypoint z {t[2] - gz:.3f} m out of reach / limits / collision"}
         qs.append([float(v) for v in q])
     return {"ok": True, "reason": "", "waypoints": qs, "targets": [[float(v) for v in t] for t in targets],
-            "i_grasp": N_STEPS, "opening": opening}
+            "i_grasp": N_STEPS, "opening": opening, "roll": float(roll)}
 
 
 # ------------------------------------------------------------------ placement (gurdy3 grasp_test, adapted to world_spec)

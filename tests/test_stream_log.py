@@ -27,3 +27,25 @@ def test_thread_safe_appends():
     [x.start() for x in th]
     [x.join() for x in th]
     assert s.summary()["offboard_control_mode"]["n"] == 2000
+
+
+def test_wall_time_recorded_next_to_sim_time():
+    """A frozen ROS sim clock (executor stalled) must not hide or invent gaps: every send also records wall time
+    (time.monotonic), and the summary reports gaps on both clocks (user 2026-12-21)."""
+    s = StreamLog()
+    s.nav(0.0, 14, wall=0.0)
+    for k in range(10):                                   # sim clock frozen at 5.0 for 10 sends 0.05 s apart (wall)
+        s.record("trajectory_setpoint", 5.0, wall=100.0 + k * 0.05)
+    s.record("trajectory_setpoint", 5.5, wall=100.5)      # clock jumps: 0.5 s on the sim clock, 0.05 s on the wall
+    r = s.summary()["trajectory_setpoint"]
+    assert abs(r["in_offboard"]["max_gap_s"] - 0.5) < 1e-9
+    assert abs(r["wall"]["max_gap_s"] - 0.05) < 1e-9 and r["wall"]["gaps_over_0.3"] == 0
+    assert r["sim_clock_frozen_sends"] == 9               # sends that got the same sim stamp as the one before
+
+
+def test_wall_defaults_to_monotonic():
+    import time
+    s = StreamLog()
+    t0 = time.monotonic()
+    s.record("offboard_control_mode", 1.0)
+    assert t0 <= s.w["offboard_control_mode"][0] <= time.monotonic()

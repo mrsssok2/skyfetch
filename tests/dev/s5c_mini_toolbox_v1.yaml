@@ -1,0 +1,10 @@
+# S7 readiness: mini_toolbox S5b-style grasp check with the wrist-camera handle yaw (flag ugv_wrist_yaw; run with
+# UGV_WRIST_YAW=true). Position CHOSEN BY THE USER (2026-12-21): red mini_toolbox at (2.8, 5.2), the object ALONE in the
+# world. Per-try object yaws (deg) are set by the test design (not a position): spread over the 180 deg period, the same
+# list for every mode, so each mode sees the handle at 5 different angles.
+suite: s5c_mini_toolbox_v1
+world: skyfetch_lab
+objects:
+  - {class: mini_toolbox, color: red, x: 2.8, y: 5.2, yaw_deg: 0, yaws: [0, 37, 74, 111, 148]}
+tries_per_mode: 5
+modes: [B_offset, C_offset]

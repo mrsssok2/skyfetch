@@ -27,7 +27,11 @@ VIEW_Q = {"can": [0.0, 2.15, -2.05, -1.2, 0.0], "mini_extinguisher": [0.0, 2.25,
           # mini_cone (2026-12-21, scripts/view_pose_search.py, grasp height 0.065): 21 poses pass, on a diagonal band
           # (shoulder + elbow together), so no pose has all 6 axis neighbours passing; this one has 2 axis + 2 diagonal
           # neighbours passing, max estimate error 2.7 mm
-          "mini_cone": [0.0, 2.15, -2.2, -1.2, 0.0]}
+          "mini_cone": [0.0, 2.15, -2.2, -1.2, 0.0],
+          # mini_toolbox (2026-12-21, scripts/view_pose_search.py mini_toolbox servo_rule): the full-view-at-7-cm rule
+          # passes no pose (the 12 cm body 7 cm off is cut by the border); with the rule of this docstring + the handle
+          # yaw within 3 deg at 12 yaws, 145 poses pass; this one has 5 of 6 axis neighbours passing, max error 2.9 mm
+          "mini_toolbox": [0.0, 1.95, -2.1, -1.2, 0.0]}
 
 
 def view_q(cls: str) -> list:

@@ -16,7 +16,7 @@ PROBE_STEPS=${PROBE_STEPS:-}             # S5c carry-slip probe: SERVO=probe PRO
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s5a_grasp" || exit 1
 out=results/s5a/grasp${SERVO:+_$SERVO}_$(basename "$DEV" .yaml)_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
-echo "modes=$MODES servo=${SERVO:-off} n=$N dev=$DEV probe=$PROBE_STEPS" > "$out/config.txt"
+echo "modes=$MODES servo=${SERVO:-off} n=$N dev=$DEV probe=$PROBE_STEPS wrist_yaw=${UGV_WRIST_YAW:-false}" > "$out/config.txt"
 cin=/home/ubuntu/skyfetch/$out
 cleanup() {
   kill "${sampler:-}" "${psamp:-}" "${hostmon:-}" 2>/dev/null || true
@@ -64,7 +64,7 @@ if [ $WALK = true ]; then                # as S2c (scripts/s2_smoke.sh walk): IM
 fi
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e
