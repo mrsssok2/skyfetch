@@ -19,6 +19,7 @@ uav:
   keepout_margin_m: 0.15       # planner keep-out = safety distance + this
   arrive_tol_m: 0.15
   look_dwell_s: 1.0
+  yaw_rate_max_dps: 90.0       # flag yaw_rate_cap: commanded heading ramp (user 2026-12-21; INC-2026-12-21-11)
   confirm_hover_s: 1.0
   explore_max_s: 1500
   offboard_warmup_setpoints: 10

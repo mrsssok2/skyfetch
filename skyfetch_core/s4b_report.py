@@ -100,6 +100,9 @@ def run_report(out_dir: str) -> dict:
             rep["setpoint_gap_in_offboard"] = {k: g[k].get("in_offboard") for k in ("offboard_control_mode", "trajectory_setpoint")}
         except (ValueError, KeyError, IndexError):
             rep["setpoint_gap_in_offboard"] = None          # no offboard stream in the log (e.g. REFUSED: never armed)
+    ns = d.get("node_stream") or {}                          # full-rate, our side (user 2026-12-21); the ulog one: 0.2 s
+    rep["node_stream_in_offboard"] = {k: (ns.get(k) or {}).get("in_offboard")
+                                      for k in ("offboard_control_mode", "trajectory_setpoint")} if ns else None
     return rep
 
 

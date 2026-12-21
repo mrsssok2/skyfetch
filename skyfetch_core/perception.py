@@ -6,6 +6,8 @@ to the floor plane). Pure numpy; the detector is passed in (skyfetch_core.detect
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from skyfetch_core import colour
@@ -69,6 +71,45 @@ class PoseHistory:
             return None
         r = min(self.rows, key=lambda q: abs(q[0] - t))
         return r[1:] if abs(r[0] - t) <= max_dt else None
+
+
+class YawHistory:
+    """(t, yaw) of the external-vision heading (the odometry stream ev_bridge sends PX4), interpolated on the
+    shortest arc at an image timestamp (flag vision_heading_detections, INC-2026-12-21-11)."""
+
+    def __init__(self, keep_s: float = 3.0):
+        self.keep_s, self.rows = keep_s, []
+
+    def add(self, t, yaw) -> None:
+        if self.rows and t <= self.rows[-1][0]:
+            return
+        self.rows.append((t, yaw))
+        while self.rows and self.rows[0][0] < t - self.keep_s:
+            self.rows.pop(0)
+
+    def at(self, t: float, max_dt: float = 0.05):
+        if not self.rows:
+            return None
+        import bisect
+        i = bisect.bisect_left([r[0] for r in self.rows], t)
+        if 0 < i < len(self.rows):
+            (t0, y0), (t1, y1) = self.rows[i - 1], self.rows[i]
+            if t1 - t0 <= 2 * max_dt:
+                d = (y1 - y0 + math.pi) % (2 * math.pi) - math.pi
+                y = y0 + d * (t - t0) / (t1 - t0)
+                return (y + math.pi) % (2 * math.pi) - math.pi
+        r = min(self.rows, key=lambda q: abs(q[0] - t))
+        return r[1] if abs(r[0] - t) <= max_dt else None
+
+
+def detection_pose(px4_pose, vision_yaw, use_vision_heading: bool):
+    """(x, y, z, yaw) to place a detection: PX4's position with the vision heading at the image time (flag on;
+    None when no vision heading is known then: skip the frame), else PX4's pose unchanged."""
+    if not use_vision_heading:
+        return px4_pose
+    if px4_pose is None or vision_yaw is None:
+        return None
+    return tuple(px4_pose[:3]) + (vision_yaw,)
 
 
 class DetectorWorker:

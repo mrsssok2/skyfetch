@@ -155,7 +155,8 @@ def report(run: str) -> dict:
                   "touchdown_mps": d.get("touchdown_mps"), "never": d.get("never"), "safety_stop": d.get("safety_stop"),
                   "uav_ugv": d.get("uav_ugv"), "px4_end": pe, "rtf": d.get("rtf"), "phases": drone_phases(d),
                   "sim_s": d.get("sim_s"), "contacts": d.get("contact_msgs_total"),
-                  "setpoint_gap_in_offboard": rr.get("setpoint_gap_in_offboard"), "detections": rr.get("detections"),
+                  "setpoint_gap_in_offboard": rr.get("setpoint_gap_in_offboard"),
+                  "node_stream_in_offboard": rr.get("node_stream_in_offboard"), "detections": rr.get("detections"),
                   "false_of_asked_class_and_colour": rr.get("false_of_asked_class_and_colour"),
                   "ram": _summary(os.path.join(dd, "summary.txt"))},
         "hexapod": None if h is None else {

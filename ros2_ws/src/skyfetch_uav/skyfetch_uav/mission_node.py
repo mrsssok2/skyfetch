@@ -65,12 +65,16 @@ class MissionNode(Node):
         self.declare_parameter("door_passage_edges", False)
         self.declare_parameter("yolo_detector", False)
         self.declare_parameter("low_obstacle_layer", False)
+        self.declare_parameter("vision_heading_detections", False)   # INC-2026-12-21-11 (b)
+        self.declare_parameter("yaw_rate_cap", False)                # INC-2026-12-21-11 (c)
         # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
         # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
         self.declare_parameter("ugv_at_home", False)
         self.overrides = {k: bool(self.get_parameter(k).value)
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
-                                    "yolo_detector", "low_obstacle_layer")}
+                                    "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
+                                    "yaw_rate_cap")}
+        self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
         self.scfg = load_safety()
@@ -185,6 +189,7 @@ class MissionNode(Node):
         self.gt = (t, p.x, p.y, p.z)
         q = m.pose.pose.orientation
         self.gt_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self.vyaw.add(t, self.gt_yaw)
 
     def on_image(self, m: Image):
         t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
@@ -204,7 +209,8 @@ class MissionNode(Node):
         if self.img is not None and self.img[0] != self.img_done and not self.mission.f.state().landed:
             t, rgb = self.img
             depth = self.depth[1] if self.depth is not None and abs(self.depth[0] - t) < 0.03 else None
-            pose = self.poses.at(t)
+            pose = perception.detection_pose(self.poses.at(t), self.vyaw.at(t),
+                                             self.overrides["vision_heading_detections"])
             if pose is not None:
                 self.img_done = t
                 self.det_worker.submit(t, rgb, depth, pose)
@@ -286,7 +292,7 @@ class MissionNode(Node):
                 return
             # the offboard stream must not stop while this thread plans / maps (INC-2026-12-21-04, -03)
             self.guard = StreamGuard(self.px4)
-            flight = Flight(self.guard, SafetyFilter(self.scfg), self.cfg)
+            flight = Flight(self.guard, SafetyFilter(self.scfg), self.cfg, overrides=self.overrides)
             self.mission = Mission(flight, flight.safety, self.cfg, self.grid, overrides=self.overrides)
             self.mission.door_map = self.fine
             self.get_logger().info(f"PX4 connected; flags {self.overrides} (door_align={self.mission.door_align})")
@@ -402,6 +408,7 @@ class MissionNode(Node):
         g = getattr(self, "guard", None)
         r["ignored_detections"] = None if m is None else m.ignored_detections
         r["stream_guard"] = None if g is None else {"resends": g.resends, "max_control_thread_gap_s": round(g.max_main_gap, 3)}
+        r["node_stream"] = self.px4.stream.summary()          # sent stream at full rate (user 2026-12-21)
         r["uav_ugv"] = None if self.ugv_xy is None else {"ugv_xy": list(self.ugv_xy),
                                                            "min_airborne": self.uav_ugv_min}   # (m, t, state)
         if m is not None:                                    # S5c handoff: the drone's OWN end state (PX4), not truth
@@ -428,7 +435,7 @@ class MissionNode(Node):
         with open(self.out, "w") as fh:
             json.dump(r, fh, indent=1)
         self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
-            "why", "result", "search", "target", "stream_guard", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
+            "why", "result", "search", "target", "stream_guard", "node_stream", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
             "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "min_wall_gap_by_kind", "px4_vs_gt_max_m", "rooms",
             "contact_msgs_total")}))
 

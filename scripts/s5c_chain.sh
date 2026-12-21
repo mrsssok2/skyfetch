@@ -20,7 +20,7 @@ PY
 t0=$(date +%s)
 set +e
 OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=true LOW_OBST=true DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
-  SLAM_MAPPING_ONLY=true UGV_HOME=true scripts/s3_run.sh explore > "$out/drone.log" 2>&1
+  SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
 set -e
 echo "drone phase rc=$rc1 wall_s=$(( $(date +%s) - t0 ))"; tail -15 "$out/drone.log" | cut -c1-400

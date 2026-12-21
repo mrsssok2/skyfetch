@@ -37,7 +37,7 @@ class MockSim:
         self.people = [tuple(mannequin)] if mannequin else []
         self.safety = SafetyFilter(self.scfg)
         self.px4 = Px4Mock(frames.enu_to_ned((uav_xy[0], uav_xy[1], 0.0)), battery_pct=battery)
-        self.flight = Flight(self.px4, self.safety, self.cfg)
+        self.flight = Flight(self.px4, self.safety, self.cfg, overrides=overrides)
         self.ugv = MockUgv(ugv_xy, self.objects, self.cfg, lambda: self.mission.map, lambda: self.people, grasp_failures)
         self.machine = FetchMachine(self.ugv, self.scfg, self.cfg, overrides)
         self.mission = Mission(self.flight, self.safety, self.cfg, self.map, UgvClient(self.machine, self.ugv),

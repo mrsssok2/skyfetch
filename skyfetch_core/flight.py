@@ -12,9 +12,13 @@ from skyfetch_core.safety import CLAMP, REJECT, SafetyFilter, UavState
 
 
 class Flight:
-    def __init__(self, px4, safety: SafetyFilter, cfg: dict):
+    def __init__(self, px4, safety: SafetyFilter, cfg: dict, overrides: dict | None = None):
+        from skyfetch_core.flags import flag
         self.px4, self.safety = px4, safety
         u = cfg["uav"]
+        # flag yaw_rate_cap (INC-2026-12-21-11): commanded heading ramped at <= yaw_rate_max_dps
+        self.yaw_rate = math.radians(u["yaw_rate_max_dps"]) if flag("yaw_rate_cap", overrides) else None
+        self._yaw_sent, self._t_sent = None, None
         self.cruise = u["cruise_speed_mps"]
         self.tol = u["arrive_tol_m"]
         self.warmup = u["offboard_warmup_setpoints"]
@@ -128,8 +132,21 @@ class Flight:
             # detector drop in_descend and it never detected the landing (INC-2026-12-20-09). Heartbeat only.
             return
         self.px4.trajectory_setpoint(t, position=frames.enu_to_ned(tuple(self.carrot)),
-                                     heading=frames.yaw_enu_to_ned(self.yaw))
+                                     heading=frames.yaw_enu_to_ned(self._ramped_yaw(t)))
         self.sent += 1
+
+    def _ramped_yaw(self, t: float) -> float:
+        """The heading to send: self.yaw, or (flag yaw_rate_cap) a step towards it of at most yaw_rate * dt."""
+        if self.yaw_rate is None:
+            return self.yaw
+        if self._yaw_sent is None:
+            self._yaw_sent, self._t_sent = self.heading_enu(), t
+        dt = max(0.0, t - self._t_sent) if self._t_sent is not None else 0.0
+        d = frames.wrap(self.yaw - self._yaw_sent)
+        lim = self.yaw_rate * dt
+        self._yaw_sent = frames.wrap(self._yaw_sent + max(-lim, min(lim, d)))
+        self._t_sent = t
+        return self._yaw_sent
 
     def _try_carrot(self, t: float, new, st: UavState) -> bool:
         d = self.safety.filter_setpoint(st, new, self.people, self.ugv)

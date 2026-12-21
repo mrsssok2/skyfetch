@@ -45,7 +45,12 @@ class Px4Ros:
         self.battery_pct = 100.0
         self.touchdown_speeds: list[float] = []
         self._was_landed = None
+        from skyfetch_core.stream_log import StreamLog
+        self.stream = StreamLog()          # every publish at full rate, node sim time (user 2026-12-21, decision 3)
         self.connect()
+
+    def _now(self) -> float:
+        return self.node.get_clock().now().nanoseconds * 1e-9
 
     # ---- discovery --------------------------------------------------------------------------------------------
     def connect(self) -> bool:
@@ -68,6 +73,7 @@ class Px4Ros:
             self.odom = m
         elif key == "vehicle_status":
             self.vstatus = m
+            self.stream.nav(self._now(), m.nav_state)
         elif key == "vehicle_land_detected":
             if self._was_landed is False and m.landed and self.odom is not None:
                 self.touchdown_speeds.append(float(self.odom.velocity[2]))
@@ -96,6 +102,7 @@ class Px4Ros:
         m.timestamp = self._stamp()
         m.position, m.velocity, m.acceleration, m.attitude, m.body_rate = True, False, False, False, False
         self.pub_ocm.publish(m)
+        self.stream.record("offboard_control_mode", self._now())
 
     def trajectory_setpoint(self, t: float, position=None, velocity=None, heading=None) -> None:
         m = TrajectorySetpoint()
@@ -107,6 +114,7 @@ class Px4Ros:
         m.yaw = float(heading) if heading is not None else NAN
         m.yawspeed = NAN
         self.pub_sp.publish(m)
+        self.stream.record("trajectory_setpoint", self._now())
 
     def vehicle_command(self, t: float, cmd: int, p1: float = 0.0, p2: float = 0.0) -> str:
         """Send a command (asynchronous: the ack arrives on vehicle_command_ack). Repeats limited to 2 Hz."""
