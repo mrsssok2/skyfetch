@@ -125,3 +125,21 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
 - **User's "grasp lower on the can": not possible top-down** with this gripper: fingers 4 cm, grasp centre 2 cm back
   from the tips -> the palm is 2 cm above the grasp centre; the 12 cm can's top meets the palm at grasp height
   0.10 m = the current grasp. Pads at the centre of mass (6 cm) would put the palm 4 cm inside the can. Not built.
+
+### 5.6 d1 rerun after the INC-07/-09 fixes (`results/s5c/d1_can_20261221T145019`) — PASS: FETCHED (GAZEBO, n=1, dev)
+- Drone phase: FOUND (2.802, 2.549), error 0.051 m; pad 0.038 m; touchdown 0.246 m/s; uav_ugv min 1.951 m (LANDING);
+  0 contacts; no safety stop / never-event; in offboard max heartbeat gap 0.160 s, setpoint 0.256 s (0 > 0.3);
+  30 detections, 24 false, 0 false of the asked class + colour; RTF mean 1.001; WSL peak 2786 MB, container 793 MiB.
+- Hexapod: nav out 1.605 m (27.5 s), servo ALIGNED 1 step, grasp 8.1 s; **carry walk 1.842 m in 28.3 s sim =
+  0.0676 m/s** (was 0.0098), walked 1.842 m for a 1.842 m path (was 3.29 / 2.0), end error 0.024 m, RTF 0.547;
+  command period max 0.054 s (514 ticks, 1 stale); policy.log: no fallback to stand during the walk (the 2 timeouts +
+  1 imu timeout are at startup before the walk, 1 stop command at its end).
+- Held object during the walk: slip max 0.059 m / final 0.016 m, dz drop max 0.033 m, **tilt about base x 0.059 rad,
+  about base y 0.107 rad** (d1 before: up to 0.68, then 1.57); body tilt max 0.062, body z min 0.084.
+- Held check: fingers apart, centre blank 1.00 -> held. Put down; wrist look: object 0.0054 m from the put-down aim;
+  own estimate (1.019, 2.983). **Ground truth: upright (tilt 0.0), 0.0287 m from home** (< 0.3). Hexapod phase 82.8 s
+  sim / 142 s wall; chain 121.9 s sim. Hexapod WSL peak 2682 MB, container 685 MiB. Min wall clearance (truth) 0.233 m.
+- INC-08 follow-up: with the start-stop excitation gone the can stayed within 0.11 rad on both axes (n=1); grip force /
+  friction were not varied. Mean speed 0.068 m/s vs the 0.08 command: the cap below the policy's 0.09 start speed
+  costs ~15 % here, it does not stall the walk (n=1).
+- NOT run: d3 (on hold), d2 rerun, mini_cone / mini_toolbox grasp checks, the d2 door near-miss (6 mm) is not fixed.
