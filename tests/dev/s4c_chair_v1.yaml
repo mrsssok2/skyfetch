@@ -1,0 +1,11 @@
+# S4 chair test (positions CHOSEN BY THE USER, 2026-12-21): chair in room A on the path pad -> door D-A; target in room D.
+suite: s4c_chair_v1
+world: skyfetch_lab
+scenarios:
+  - id: s4c_chair_path
+    ask: {class: mini_toolbox, color: red}
+    target: {class: mini_toolbox, color: red, x: 2.8, y: 5.2, yaw_deg: 0}
+    distractors:
+      - {class: chair, color: null, x: 1.6, y: 2.4, yaw_deg: 0}
+    mannequin: null
+    expect: FETCHED
