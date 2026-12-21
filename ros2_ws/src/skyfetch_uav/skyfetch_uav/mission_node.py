@@ -67,13 +67,18 @@ class MissionNode(Node):
         self.declare_parameter("low_obstacle_layer", False)
         self.declare_parameter("vision_heading_detections", False)   # INC-2026-12-21-11 (b)
         self.declare_parameter("yaw_rate_cap", False)                # INC-2026-12-21-11 (c)
+        self.declare_parameter("detector_low_priority", False)       # results 5.16-5.17 (IMU gaps)
+        self.declare_parameter("detector_stop_on_return", False)
+        self.declare_parameter("diag_skip_inference", False)         # DIAGNOSTIC ONLY (run A)
         # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
         # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
         self.declare_parameter("ugv_at_home", False)
         self.overrides = {k: bool(self.get_parameter(k).value)
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
                                     "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
-                                    "yaw_rate_cap")}
+                                    "yaw_rate_cap", "detector_low_priority", "detector_stop_on_return",
+                                    "diag_skip_inference")}
+        self.det_stopped_at = None               # sim time when inference stopped (flag detector_stop_on_return)
         self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value
         self.cfg = load_yaml("mission.yaml")
@@ -140,14 +145,15 @@ class MissionNode(Node):
         if self.overrides["yolo_detector"]:
             from skyfetch_core.detector import OnnxDetector
             dc = self.cfg.get("detector", {})
-            self.det = OnnxDetector(conf=float(dc.get("conf", 0.35)))
+            self.det = OnnxDetector(conf=float(dc.get("conf", 0.35)), threads=perception.detector_threads(self.overrides))
             self.det_tiling = bool(dc.get("tiling", False))
             if self.det_tiling:
                 from skyfetch_core.tiling import detect_tiled
                 run = lambda rgb: detect_tiled(self.det, rgb)          # noqa: E731
             else:
                 run = self.det
-            self.det_worker = perception.DetectorWorker(run)
+            self.det_worker = perception.DetectorWorker(run, nice=10 if self.overrides["detector_low_priority"] else None,
+                                                        skip=self.overrides["diag_skip_inference"])
             self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
         if self.overrides["yolo_detector"] or self.overrides["low_obstacle_layer"]:
             self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
@@ -206,7 +212,11 @@ class MissionNode(Node):
     def run_detector(self) -> None:
         """Hand the newest camera frame (+ depth, + the pose at its time) to the detector THREAD (never blocks:
         INC-2026-12-21-03), then feed the finished frames to the mission here, in the control thread."""
-        if self.img is not None and self.img[0] != self.img_done and not self.mission.f.state().landed:
+        active = perception.detector_active(self.mission.state, self.overrides)
+        if not active and self.det_stopped_at is None:
+            self.det_stopped_at = round(self.now(), 2)
+            self.get_logger().info(f"detector stopped in {self.mission.state} (flag detector_stop_on_return)")
+        if active and self.img is not None and self.img[0] != self.img_done and not self.mission.f.state().landed:
             t, rgb = self.img
             depth = self.depth[1] if self.depth is not None and abs(self.depth[0] - t) < 0.03 else None
             pose = perception.detection_pose(self.poses.at(t), self.vyaw.at(t),
@@ -388,7 +398,9 @@ class MissionNode(Node):
         if self.det is not None:
             ms = sorted(self.det_ms)
             r["detector"] = {"frames": self.det_frames, "ms_median": ms[len(ms) // 2] if ms else None,
-                             "ms_max": ms[-1] if ms else None, "tiling": self.det_tiling, "detections": self.det_log}
+                             "ms_max": ms[-1] if ms else None, "tiling": self.det_tiling, "detections": self.det_log,
+                             "stopped_at": self.det_stopped_at, "skip_inference": self.overrides["diag_skip_inference"],
+                             "low_priority": self.overrides["detector_low_priority"]}
         if m is not None and m.low is not None:
             occ = m.low.occupied()
             g = m.low.grid

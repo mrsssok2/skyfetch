@@ -325,3 +325,22 @@ All 20 saved landings with a ulog (10 S3/S4 explore runs, 10 S5c drone phases) c
      logged.
 4. Setpoint stream log: wall time (monotonic) is now recorded next to sim time; the report shows gaps on both clocks
    and the count of sends that got a frozen sim-clock stamp (tests).
+
+### 5.17 IMU-gap diagnostic: reading rule (FIXED BEFORE the runs, user-approved plan 2026-12-21)
+Fixes built (tests first, default OFF): `detector_low_priority` (inference thread nice +10, 1 onnxruntime thread),
+`detector_stop_on_return` (no inference from RETURN on). Diagnostic switch `diag_skip_inference` (default OFF, run A
+only). Metric (`scripts/ulog_imu_gaps.py`, window = arming to the first AUTO_LAND): EKF2 time_slip growth (ms/min) and
+IMU gaps > 12 ms per minute. Baseline from the saved runs (5.16): without YOLO (n=8) slip growth 0-20 ms/min, gaps
+> 12 ms 0-2.6/min; with YOLO (n=12) 9 runs 136-325 ms/min and 13-69/min, 3 runs clean (0-34 ms/min, 0-6.4/min).
+Runs (drone phase of d3 only, n=1 each, all drone flags as in 5.14):
+- **A** camera on, YOLO pipeline on, `diag_skip_inference` ON (the detector is never called; the drone finds nothing
+  and searches the whole world).
+- **B** normal inference with `detector_low_priority` ON.
+Reading rule:
+- "No-YOLO range" = slip growth <= 25 ms/min AND gaps > 12 ms <= 3 /min.
+- Inference load CONFIRMED as the gap source if A is in the no-YOLO range. If A has slip growth >= 100 ms/min, the
+  camera / rendering pipeline is implicated and inference is NOT confirmed (stop, report). Between: not decided (report).
+- B in the no-YOLO range = `detector_low_priority` works; else it does not (the stop-on-return fix still protects the
+  final descent).
+- Known limit, stated now: n = 1, and 3 of 12 YOLO runs were clean by themselves, so a clean A could be chance (about
+  1 in 4). B gives a second, independent check of the same cause.

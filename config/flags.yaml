@@ -17,3 +17,6 @@ ugv_door_crossing: false  # hexapod routes through a door go approach -> centre 
 vision_heading_detections: false  # a detection is placed with the external-vision heading interpolated at the image timestamp (the source PX4's position already comes from; INC-2026-12-21-11: EKF2 heading lagged 2.5-3 deg after fast turns); off = PX4's heading estimate at the nearest control tick
 yaw_rate_cap: false  # every heading we command is ramped at <= uav.yaw_rate_max_dps (INC-2026-12-21-11: LOOK turns up to ~230 deg/s); off = the target heading is sent at once
 ugv_wrist_yaw: false  # mini_toolbox: handle axis from the wrist camera (gurdy3 wrist_yaw copy) and the wrist roll turned so the fingers close across the handle; refuses below confidence 0.5; off = roll 0 (toolbox not graspable)
+detector_low_priority: false  # YOLO inference thread at nice +10 with 1 onnxruntime thread, so PX4 SITL / Gazebo get the CPU first (results 5.16: PX4 missed IMU samples under YOLO load); off = normal priority, 2 threads
+detector_stop_on_return: false  # no YOLO inference once the mission returns / lands (target confirmed or search over; pad/home detections are ignored anyway); off = inference until the drone has landed
+diag_skip_inference: false  # DIAGNOSTIC ONLY (results 5.17 run A): camera frames flow but the detector is never called, so the mission finds nothing; off = normal

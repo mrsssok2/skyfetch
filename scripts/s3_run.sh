@@ -179,7 +179,9 @@ else
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
      -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false} -p door_passage_edges:=${DOOR_EDGES:-false} \
      -p yolo_detector:=${YOLO:-false} -p low_obstacle_layer:=${LOW_OBST:-false} \
-     -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} $TARGET_ARGS" \
+     -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} \
+     -p detector_low_priority:=${DET_LOWPRIO:-false} -p detector_stop_on_return:=${DET_STOP_RETURN:-false} \
+     -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $TARGET_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?
   grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000

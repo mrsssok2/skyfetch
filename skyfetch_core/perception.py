@@ -112,15 +112,32 @@ def detection_pose(px4_pose, vision_yaw, use_vision_heading: bool):
     return tuple(px4_pose[:3]) + (vision_yaw,)
 
 
+NO_INFERENCE_STATES = ("RETURN", "LAND_APPROACH", "LANDING", "AVOID_THEN_LAND", "DONE")
+
+
+def detector_active(state: str, overrides: dict | None) -> bool:
+    """Flag detector_stop_on_return: no inference once the mission returns / lands (IMU-gap fix, results 5.16)."""
+    return not ((overrides or {}).get("detector_stop_on_return") and state in NO_INFERENCE_STATES)
+
+
+def detector_threads(overrides: dict | None) -> int:
+    """onnxruntime intra-op threads: 1 with flag detector_low_priority (inference then runs in the niced worker thread),
+    else the detector default 2."""
+    return 1 if (overrides or {}).get("detector_low_priority") else 2
+
+
 class DetectorWorker:
     """Runs the detector in its own thread so the control loop never waits for it (INC-2026-12-21-03: tiled inference took
     up to 1.17 s inside the node's control thread; the offboard setpoint stream had gaps up to 0.896 s against PX4's
     1.0 s COM_OF_LOSS_T). submit() never blocks and keeps only the newest pending frame; poll() returns finished frames
     {t, pose, rows, ms} for the caller's thread (the mission is only touched there)."""
 
-    def __init__(self, detector):
+    def __init__(self, detector, nice: int | None = None, skip: bool = False):
+        """nice: flag detector_low_priority (the inference thread lowers its OWN priority by this; Linux per-thread
+        nice). skip: DIAGNOSTIC switch diag_skip_inference (frames flow, the detector is never called)."""
         import threading
         self.det = detector
+        self.nice, self.skip = nice, skip
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._pending = None
@@ -145,7 +162,12 @@ class DetectorWorker:
         self._th.join(timeout=5)
 
     def _loop(self) -> None:
+        import os
+        import threading
         import time
+        if self.nice:
+            tid = threading.get_native_id()
+            os.setpriority(os.PRIO_PROCESS, tid, min(19, os.getpriority(os.PRIO_PROCESS, tid) + self.nice))
         while self._run:
             self._wake.wait()
             with self._lock:
@@ -155,8 +177,12 @@ class DetectorWorker:
                 continue
             t, rgb, depth, pose = job
             t0 = time.perf_counter()
-            dets = self.det(rgb)
-            rows = frame_detections(rgb, depth, dets)
-            res = {"t": t, "pose": pose, "rows": rows, "ms": round(1000 * (time.perf_counter() - t0), 1)}
+            if self.skip:
+                rows = []
+            else:
+                dets = self.det(rgb)
+                rows = frame_detections(rgb, depth, dets)
+            res = {"t": t, "pose": pose, "rows": rows, "ms": round(1000 * (time.perf_counter() - t0), 1),
+                   "skipped": self.skip}
             with self._lock:
                 self._done.append(res)
