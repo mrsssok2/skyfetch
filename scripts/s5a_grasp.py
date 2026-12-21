@@ -1,0 +1,217 @@
+"""S5a grasp dev runs (user-approved plan 2026-12-21): hexapod + arm at 1 ms, each object ALONE in skyfetch_lab,
+minimal top-down grasp (skyfetch_core.grasp_topdown: gurdy3 analytic IK, direct joint goals, contact grip).
+Mode A: the robot placed on the TRUE object position. Mode B: placed on an estimate 2 cm off (the drone's measured
+median error), the arm aims at the estimate. n tries per object per mode. One JSON line per try + summary.json.
+Runs in the container after scripts/s5a_grasp.sh spawned the hexapod (name gurdy) and bridged /clock.
+"""
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import rclpy
+import yaml
+from control_msgs.action import FollowJointTrajectory
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rosgraph_msgs.msg import Clock
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64MultiArray
+from trajectory_msgs.msg import JointTrajectoryPoint
+
+sys.path.insert(0, "/home/ubuntu/skyfetch")
+from skyfetch_core import grasp_topdown as T  # noqa: E402
+
+WORLD = "skyfetch_lab"
+ARM = ["arm_yaw", "arm_shoulder", "arm_elbow", "arm_wrist_pitch", "arm_wrist_roll"]
+FINGERS = ["arm_finger_left_joint", "arm_finger_right_joint"]
+GRIP_CLOSE, GRIP_OPEN = -3.0, 2.0      # N per finger (gurdy3 phase9g: + = open)
+
+
+def gz(*args, timeout=10):
+    return subprocess.run(["gz", *args], capture_output=True, text=True, timeout=timeout).stdout
+
+
+def model_pose(name):
+    out = gz("model", "-m", name, "-p")
+    m = re.search(r"\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)\s*\]\s*\n\s*\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)", out)
+    return tuple(float(v) for v in m.groups()) if m else None
+
+
+def set_pose(name, x, y, z, yaw=0.0):
+    req = (f'name: "{name}", position: {{x: {x}, y: {y}, z: {z}}}, '
+           f'orientation: {{x: 0, y: 0, z: {math.sin(yaw / 2):.9f}, w: {math.cos(yaw / 2):.9f}}}')
+    return "data: true" in gz("service", "-s", f"/world/{WORLD}/set_pose", "--reqtype", "gz.msgs.Pose",
+                              "--reptype", "gz.msgs.Boolean", "--timeout", "3000", "--req", req)
+
+
+class PoseSampler:
+    """Background polling of one model's pose (gz model -p), with sim time stamps from the node clock."""
+
+    def __init__(self, node, name):
+        self.node, self.name, self.rows, self.on = node, name, [], False
+        self.th = threading.Thread(target=self._loop, daemon=True)
+        self.th.start()
+
+    def _loop(self):
+        while True:
+            if self.on:
+                p = model_pose(self.name)
+                if p:
+                    self.rows.append((self.node.sim, p))
+            else:
+                time.sleep(0.05)
+
+
+class Rig(Node):
+    def __init__(self):
+        super().__init__("s5a_grasp", parameter_overrides=[Parameter("use_sim_time", Parameter.Type.BOOL, True)])
+        self.sim, self.js = 0.0, {}
+        self.create_subscription(Clock, "/clock", lambda m: setattr(self, "sim", m.clock.sec + m.clock.nanosec * 1e-9), 10)
+        self.create_subscription(JointState, "/joint_states", self._js, 20)
+        self.ac = ActionClient(self, FollowJointTrajectory, "/arm_controller/follow_joint_trajectory")
+        self.grip = self.create_publisher(Float64MultiArray, "/gripper_controller/commands", 2)
+
+    def _js(self, m):
+        for n, p in zip(m.name, m.position):
+            self.js[n] = p
+
+    def spin_for(self, sim_s):
+        t0 = self.sim
+        w0 = time.time()
+        while self.sim - t0 < sim_s and time.time() - w0 < 60 + 20 * sim_s:
+            rclpy.spin_once(self, timeout_sec=0.02)
+
+    def wait(self, fut, timeout):
+        w0 = time.time()
+        while not fut.done() and time.time() - w0 < timeout:
+            rclpy.spin_once(self, timeout_sec=0.02)
+        return fut.result() if fut.done() else None
+
+    def arm(self, qs, dt):
+        g = FollowJointTrajectory.Goal()
+        g.trajectory.joint_names = ARM
+        for k, q in enumerate(qs):
+            p = JointTrajectoryPoint()
+            p.positions = [float(v) for v in q]
+            tt = dt * (k + 1)
+            p.time_from_start.sec, p.time_from_start.nanosec = int(tt), int((tt % 1) * 1e9)
+            g.trajectory.points.append(p)
+        h = self.wait(self.ac.send_goal_async(g), 30)
+        if h is None or not h.accepted:
+            return "not accepted"
+        r = self.wait(h.get_result_async(), 120)
+        return {4: "SUCCEEDED", 6: "ABORTED"}.get(r.status, str(r.status)) if r else "no result"
+
+    def gripper(self, effort):
+        m = Float64MultiArray()
+        m.data = [float(effort), float(effort)]
+        for _ in range(3):
+            self.grip.publish(m)
+            rclpy.spin_once(self, timeout_sec=0.02)
+
+
+def one_try(node, sampler, obj, name, mode, k, base_z):
+    a, robot = T.load()
+    off = (0.0, 0.0) if mode == "A" else T.MODE_B_OFFSETS[k % len(T.MODE_B_OFFSETS)]
+    rec = {"class": obj["class"], "mode": mode, "try": k, "offset": [round(v, 4) for v in off]}
+    node.gripper(GRIP_OPEN)
+    rec["fold"] = node.arm([a.poses["folded"]], 2.0)
+    set_pose(name, obj["x"], obj["y"], 0.0, 0.0)
+    pl = T.place(obj, estimate_offset=off)
+    rec["placement"] = {k2: (round(v, 4) if isinstance(v, float) else v) for k2, v in pl.items()}
+    set_pose("gurdy", pl["x"], pl["y"], base_z, pl["yaw"])
+    node.spin_for(2.0)
+    rp = model_pose("gurdy")
+    rec["robot_pose_after_teleport"] = [round(v, 4) for v in rp] if rp else None
+    if rp is None or rp[2] < 0.5 * base_z or abs(rp[3]) > 0.5 or abs(rp[4]) > 0.5:
+        rec["outcome"] = "error"
+        rec["detail"] = "robot not standing after the teleport (fall?)"
+        return rec, True
+    op = model_pose(name)
+    xy_rest, z_rest = (op[0], op[1]), op[2]
+    p = T.plan(obj["class"], T.zone(obj["class"]))
+    wps, ig = p["waypoints"], p["i_grasp"]
+    rec["pre"] = node.arm([wps[0]], 2.0)
+    rec["descend"] = node.arm(wps[1:ig + 1], 0.4)
+    op = model_pose(name)
+    xy_close = (op[0], op[1])
+    node.gripper(GRIP_CLOSE)
+    node.spin_for(1.0)
+    sampler.rows, sampler.on = [], True
+    t_lift = node.sim
+    rec["lift"] = node.arm(wps[ig + 1:], 0.4)
+    t_hold = node.sim
+    node.spin_for(T.HOLD_S)
+    sampler.on = False
+    fingers = [node.js.get(f) for f in FINGERS]
+    lift_z = [r[1][2] for r in sampler.rows if r[0] < t_hold]
+    hold_z = [r[1][2] for r in sampler.rows if r[0] >= t_hold]
+    res = T.classify(z_rest, lift_z, hold_z, xy_rest, xy_close, fingers_hold=fingers, cls=obj["class"])
+    rec.update(res.to_dict())
+    rec["fingers_hold"] = [None if f is None else round(f, 4) for f in fingers]
+    rec["samples"] = {"lift": len(lift_z), "hold": len(hold_z)}
+    rec["true_obj_in_base_at_close"] = [round(v, 4) for v in T.world_to_base((pl["x"], pl["y"], pl["yaw"]), xy_close)]
+    node.gripper(GRIP_OPEN)
+    node.spin_for(1.0)
+    node.arm([a.poses["folded"]], 2.0)
+    rec["sim_s"] = round(node.sim - t_lift, 1)
+    return rec, False
+
+
+def main():
+    out, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    dev = yaml.safe_load(open("/home/ubuntu/skyfetch/tests/dev/s5a_dev_v1.yaml"))
+    sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
+    from gurdy_core.robot import load_robot
+    base_z = load_robot("/home/ubuntu/skyfetch/ros2_ws/src/gurdy_description/config/robot.yaml").stance["body_height"] + 0.005
+    rclpy.init()
+    node = Rig()
+    node.ac.wait_for_server(timeout_sec=60)
+    node.spin_for(1.0)
+    rows, stop = [], False
+    rtf0 = (time.time(), node.sim)
+    with open(os.path.join(out, "tries.jsonl"), "w") as fh:
+        for obj in dev["objects"]:
+            name = f"obj_{obj['class']}_{obj['color']}"
+            sdf = f"/home/ubuntu/skyfetch/sim/models/objects/small_{obj['class']}_{obj['color']}/model.sdf"
+            gz("service", "-s", f"/world/{WORLD}/create", "--reqtype", "gz.msgs.EntityFactory", "--reptype",
+               "gz.msgs.Boolean", "--timeout", "10000", "--req",
+               f'sdf_filename: "{sdf}" name: "{name}" pose: {{position: {{x: {obj["x"]}, y: {obj["y"]}, z: 0}}}}')
+            node.spin_for(1.0)
+            sampler = PoseSampler(node, name)
+            for mode in ("A", "B"):
+                for k in range(n):
+                    rec, stop = one_try(node, sampler, obj, name, mode, k, base_z)
+                    rows.append(rec)
+                    fh.write(json.dumps(rec) + "\n")
+                    fh.flush()
+                    print(json.dumps({x: rec.get(x) for x in ("class", "mode", "try", "outcome", "lifted", "sank", "knocked",
+                                                              "detail", "fingers_hold")}), flush=True)
+                    if stop:
+                        break
+                if stop:
+                    break
+            gz("service", "-s", f"/world/{WORLD}/remove", "--reqtype", "gz.msgs.Entity", "--reptype", "gz.msgs.Boolean",
+               "--timeout", "5000", "--req", f'name: "{name}", type: MODEL')
+            if stop:
+                break
+    summ = {}
+    for r in rows:
+        s = summ.setdefault(f"{r['class']}/{r['mode']}", {"tries": 0})
+        s["tries"] += 1
+        s[r["outcome"]] = s.get(r["outcome"], 0) + 1
+        s["knocked"] = s.get("knocked", 0) + int(bool(r.get("knocked")))
+    rtf = round((node.sim - rtf0[1]) / (time.time() - rtf0[0]), 3)
+    json.dump({"summary": summ, "stopped": stop, "rtf_mean": rtf}, open(os.path.join(out, "summary.json"), "w"), indent=1)
+    print("SUMMARY " + json.dumps({"summary": summ, "stopped": stop, "rtf_mean": rtf}))
+    rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
