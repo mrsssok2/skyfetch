@@ -24,7 +24,7 @@ UAV_SDF=/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar/model.sdf
 PARAMS=$(python3 -c "import yaml; p=yaml.safe_load(open('config/px4_params.yaml'))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))")
 
 cleanup() {
-  kill "${sampler:-}" "${psamp:-}" "${gpus:-}" 2>/dev/null || true
+  kill "${sampler:-}" "${psamp:-}" "${hostmon:-}" "${gpus:-}" 2>/dev/null || true
   docker logs "$NAME" > "$out/container.log" 2>&1 || true
   docker stop -t 5 "$NAME" > /dev/null 2>&1 || true            # only the container this script started
   docker rm "$NAME" > /dev/null 2>&1 || true
@@ -39,6 +39,7 @@ docker run -d --name "$NAME" --init --memory 6g --network none \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
 echo "container $NAME started"
 scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
+scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!   # host log (user 2026-12-21: d2 freeze)
 ( while true; do docker exec "$NAME" ps -eo rss=,comm= 2>/dev/null | sort -rn | head -10 | \
     awk -v t="$(date +%s)" '{printf "%s\t%s\t%s\n", t, $2, $1}' >> "$out/procs.tsv"; sleep 5; done ) & psamp=$!
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null \
@@ -214,6 +215,7 @@ ncontact=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/co
   echo "mode=$MODE rc=$rc wall_s=$(( $(date +%s) - t0 ))"
   echo "wall_contact_lines=${ncontact:-0}"
   echo "max_setpoint_gap: $(python3 -c "import json,sys; d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]); s=d['trajectory_setpoint']; o=d['offboard_control_mode']; print(f'IN OFFBOARD: trajectory_setpoint {s[\"in_offboard\"][\"max_gap_s\"]} s at {s[\"in_offboard\"][\"at_s\"]} ({s[\"in_offboard\"][\"gaps_over_0.3\"]} > 0.3 s), offboard_control_mode {o[\"in_offboard\"][\"max_gap_s\"]} s ({o[\"in_offboard\"][\"gaps_over_0.3\"]} > 0.3 s); whole log {s[\"max_gap_s\"]} s')" "$out/setpoint_gaps.json" 2>/dev/null || echo n/a)"
+  scripts/host_summary.sh "$out/host.tsv"   # host_summary
   echo "wsl_used_peak_mb=$(awk 'NR>1{if($2>m)m=$2}END{print m}' "$out/ram.tsv")"
   echo "wsl_avail_min_mb=$(awk 'NR>1{if(m==""||$3<m)m=$3}END{print m}' "$out/ram.tsv")"
   echo "container_peak_mib=$(awk 'NR>1 && $4!="-"{gsub("MiB","",$4); if($4+0>m)m=$4+0}END{print m}' "$out/ram.tsv")"

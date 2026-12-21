@@ -19,7 +19,7 @@ out=results/s5a/grasp${SERVO:+_$SERVO}_$(basename "$DEV" .yaml)_$(date +%Y%m%dT%
 echo "modes=$MODES servo=${SERVO:-off} n=$N dev=$DEV probe=$PROBE_STEPS" > "$out/config.txt"
 cin=/home/ubuntu/skyfetch/$out
 cleanup() {
-  kill "${sampler:-}" "${psamp:-}" 2>/dev/null || true
+  kill "${sampler:-}" "${psamp:-}" "${hostmon:-}" 2>/dev/null || true
   docker logs "$NAME" > "$out/container.log" 2>&1 || true
   docker stop -t 5 "$NAME" > /dev/null 2>&1 || true            # only the container this script started
   docker rm "$NAME" > /dev/null 2>&1 || true
@@ -32,6 +32,7 @@ docker run -d --name "$NAME" --init --memory 6g --network none \
   -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
 scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
+scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!   # host log (user 2026-12-21: d2 freeze)
 ( while true; do docker exec "$NAME" ps -eo rss=,comm= 2>/dev/null | sort -rn | head -8 | \
     awk -v t="$(date +%s)" '{printf "%s\t%s\t%s\n", t, $2, $1}' >> "$out/procs.tsv"; sleep 5; done ) & psamp=$!
 dx() { docker exec "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
@@ -71,6 +72,7 @@ grep '^{' "$out/run.log" | cut -c1-300 || true
 grep 'SUMMARY' "$out/run.log" | tail -1 || true
 {
   echo "rc=$rc wall_s=$(( $(date +%s) - t0 ))"
+  scripts/host_summary.sh "$out/host.tsv"   # host_summary
   echo "wsl_used_peak_mb=$(awk 'NR>1{if($2>m)m=$2}END{print m}' "$out/ram.tsv")"
   echo "wsl_avail_min_mb=$(awk 'NR>1{if(m==""||$3<m)m=$3}END{print m}' "$out/ram.tsv")"
   echo "container_peak_mib=$(awk 'NR>1 && $4!="-"{gsub("MiB","",$4); if($4+0>m)m=$4+0}END{print m}' "$out/ram.tsv")"

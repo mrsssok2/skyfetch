@@ -30,7 +30,9 @@ from skyfetch_core import grasp_topdown as T  # noqa: E402
 from skyfetch_core import perception  # noqa: E402
 
 MODE_OFFSETS = {"A": [(0.0, 0.0)] * 5, "B": T.MODE_B_OFFSETS,                       # B: 2 cm (S5a)
-                "C": [(3.5 * x, 3.5 * y) for x, y in T.MODE_B_OFFSETS]}          # C: 7 cm, the drone's real error
+                "C": [(3.5 * x, 3.5 * y) for x, y in T.MODE_B_OFFSETS],          # C: 7 cm, the drone's real error
+                "D": [(5.0 * x, 5.0 * y) for x, y in T.MODE_B_OFFSETS],          # D: 10 cm (servo range, user 2026-12-21)
+                "E": [(7.5 * x, 7.5 * y) for x, y in T.MODE_B_OFFSETS]}          # E: 15 cm (d2 drone error 0.149 m)
 
 WORLD = "skyfetch_lab"
 ARM = ["arm_yaw", "arm_shoulder", "arm_elbow", "arm_wrist_pitch", "arm_wrist_roll"]
