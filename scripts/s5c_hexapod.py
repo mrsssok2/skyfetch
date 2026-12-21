@@ -79,7 +79,8 @@ class GazeboPort:
         return {"ok": bool(r.ok), "code": r.code, "steps": r.steps, "xy": xy}
 
     def walk(self, pts, yaw, speed):                        # design.md §12.19: real walking (gurdy2 policy)
-        r = walk_carry(self.n, self.target, pts, yaw, speed=speed)
+        cls = self.target.split("_", 1)[1].rsplit("_", 1)[0]         # obj_<class>_<colour>
+        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls)
         self.walk_rows = r.pop("rows")
         rp = model_pose("gurdy")
         if rp:

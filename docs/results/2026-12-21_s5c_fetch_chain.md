@@ -95,3 +95,33 @@ real frames (fingers forced "apart", the worst case) the camera part classifies 
 case, 2 classes; small_box / mini_cone / mini_toolbox frames NOT measured.
 After the put-down: arm to the class view pose, one gurdy3 observation (`servo.observe`); confirmed only if the object
 is seen within 4 cm of where it was put AND inside the home zone by the robot's own pose. Else FAILED_UNCONFIRMED.
+
+### 5.3 d1 rerun with the walking carry (`results/s5c/d1_can_20261221T133547`) — FAIL: FAILED_DROPPED (no false claim)
+- Drone phase: FOUND 0.058 m, pad 0.046 m, touchdown 0.188 m/s, uav_ugv min 1.975 m while airborne, 0 contacts,
+  in offboard max setpoint gap 0.276 s (0 > 0.3); 27 detections, 21 false, 1 false of the asked class + colour.
+- Hexapod: nav out 1.873 m (29.4 s), servo ALIGNED 1 step (5.3 s), grasp 8.1 s; carry walk 2.0 m path done in 337 s
+  sim (0.0098 m/s, RTF 0.36), but the can fell 320.9 s into it (tilt 0.68 -> 1.57 rad, on its side) 0.13 m from home;
+  the wrist held-check saw it (fingers closed, centre not blank) -> FAILED_DROPPED. Total sim 426 s.
+
+### 5.4 d2 red mini_extinguisher (`results/s5c/d2_extinguisher_20261221T135708`) — FAIL: FAILED_DROPPED (no false claim)
+- Drone phase: FOUND 0.032 m, pad 0.019 m, touchdown 0.253 m/s, **uav_ugv min 1.573 m** while airborne (EXPLORE_LOOK;
+  >= 1.5, margin 7 cm), 0 contacts, in offboard max setpoint gap 0.300 s (counted once as > 0.3 by the 0.3 threshold);
+  45 detections, 38 false, 0 false of the asked class + colour. 58.9 s drone mission.
+- Hexapod: nav out 5.096 m (60.3 s), servo 1 step, grasp OK; carry walk 5.31 m path at 0.0054 m/s: the extinguisher
+  fell 58 s in, the robot walked on until the walk timeout (951 s), then the wrist check -> FAILED_DROPPED. The object
+  lies at (5.678, 2.854). Total sim 1085 s. RTF 0.37, WSL peak 2752 MB, container 736 MiB, hexapod phase 2754 s wall.
+- **Near-miss (ground truth, not on the never-list): the walking hexapod's footprint came 6 mm from the door A-B jamb**
+  at (3.87, 2.16), t 378 s: the route allows 0.15 m off the door centre (clearance 0.35 m for a 0.34 m footprint,
+  ~1 cm margin by design) and the follower has no cross-track correction (aims at the next far waypoint): 16 cm off
+  the door centre. NOT fixed (user decision); d1's carry has no door.
+
+### 5.5 Root causes (no new runs; INC-2026-12-21-07, -08, -09)
+1. Slow walk = start-stop: /cmd_vel every 0.75 s sim (median) vs the policy's 0.5 s cmd_timeout -> 330 fallbacks to
+   stand in d1 (676 in d2). Controller oscillation ruled out as the main cause (2 lateral sign flips in 330 commands;
+   yaw hunting small). Effect of the 0.08 m/s cap alone: not separable from the saved data (the rerun measures it).
+2. Tilt / drop = the object rotates in the grip (11 of 26 large tilts came back), excited by the start-stop gait; the
+   pads hold only the top 4 cm of the can. Partial: tilt axis not logged before; grip force not varied.
+3. The walk did not stop after a drop (d2: 890 s more).
+- **User's "grasp lower on the can": not possible top-down** with this gripper: fingers 4 cm, grasp centre 2 cm back
+  from the tips -> the palm is 2 cm above the grasp centre; the 12 cm can's top meets the palm at grasp height
+  0.10 m = the current grasp. Pads at the centre of mass (6 cm) would put the palm 4 cm inside the can. Not built.

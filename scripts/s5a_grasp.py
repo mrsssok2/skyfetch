@@ -216,57 +216,93 @@ def wrist_frame(node):
     return ServoRig(node, 0.0).wrist_view()
 
 
-def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None):
-    """S5c carry walk with the gurdy2 policy (design.md §12.19): /cmd_vel from skyfetch_core.walk_follow, pose from
-    gz (as for teleports). Logs robot pose + object slip / tilt in the base frame (ground truth, report only)."""
-    from skyfetch_core.walk_follow import Follower
-    f = Follower(pts, speed, yaw_hold, speed_max=0.08)
+def _tilt_axes(obj_rpy, robot_yaw):
+    """Object tilt split into rotation about the robot's base x and base y (the fingers close along base y)."""
+    import numpy as np
+    r, p, y = obj_rpy
+    cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
+    zw = np.array([cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr])      # object z axis in the world
+    c, s = math.cos(-robot_yaw), math.sin(-robot_yaw)
+    zb = np.array([c * zw[0] - s * zw[1], s * zw[0] + c * zw[1], zw[2]])
+    return math.atan2(-zb[1], zb[2]), math.atan2(zb[0], zb[2])
+
+
+def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None):
+    """S5c carry walk with the gurdy2 policy (design.md §12.19). Fix of INC-2026-12-21-07: the pose comes from the
+    ground-truth odometry topic and /cmd_vel is re-published on a 20 Hz sim-time timer (skyfetch_core.carry_walker);
+    INC-2026-12-21-09: the walk stops as soon as the fingers close. The held object's pose (ground truth, report only)
+    is sampled in a background thread: slip, dz and tilt about base x / base y."""
+    from nav_msgs.msg import Odometry
+    from skyfetch_core.carry_walker import CarryWalker
+    w = CarryWalker(pts, speed, yaw_hold)
     L = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
-    # walk probe 2026-12-21: commanded 0.08 m/s (carry limit), the policy made 0.010-0.013 m/s (its own minimum start
-    # speed is 0.09): time out only below the configured slowest acceptable speed
     min_mps = yaml.safe_load(open("/home/ubuntu/skyfetch/config/mission.yaml"))["fetch_chain"]["carry_walk_min_mps"]
     timeout_s = timeout_s or L / min_mps + 60.0
 
-    def state():
-        r, o = model_pose("gurdy"), model_pose(name)
-        if r is None:
-            return None, None
-        ob = None
-        if o is not None:
-            b = T.world_to_base((r[0], r[1], r[5]), (o[0], o[1]))
-            ob = (b[0], b[1], o[2] - r[2], o[3], o[4])
-        return r, ob
-    r, o0 = state()
-    t0, w0, rows = node.sim, time.time(), []
-    while node.sim - t0 < timeout_s:
-        r, o = state()
-        if r is None:
-            continue
-        vx, vy, wz = f.cmd(r[0], r[1], r[5])
+    def on_odom(m):
+        q = m.pose.pose.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        w.on_pose(node.sim, m.pose.pose.position.x, m.pose.pose.position.y, yaw)
+    sub = node.create_subscription(Odometry, "/odom/ground_truth", on_odom, 20)
+    sent = []
+
+    def on_timer():
+        if cls is not None:
+            w.on_fingers(node.sim, T.fingers_apart([node.js.get(j) for j in FINGERS], cls))
+        vx, vy, wz = w.tick(node.sim)
         m = Twist()
         m.linear.x, m.linear.y, m.angular.z = float(vx), float(vy), float(wz)
         node.cmd_vel.publish(m)
-        rows.append({"t": round(node.sim - t0, 2), "x": round(r[0], 4), "y": round(r[1], 4), "yaw": round(r[5], 4),
-                     "roll": round(r[3], 4), "pitch": round(r[4], 4), "z": round(r[2], 4),
-                     "slip": None if o is None or o0 is None else round(math.dist(o[:3], o0[:3]), 4),
-                     "obj_tilt": None if o is None else round(max(abs(o[3]), abs(o[4])), 4)})
-        if f.done:
-            break
-        node.spin_for(0.1)
+        sent.append(node.sim)
+    tmr = node.create_timer(w.period_s, on_timer)
+    rows, stop = [], [False]
+    o0 = []
+
+    def sampler():
+        while not stop[0]:
+            r, o = model_pose("gurdy"), model_pose(name)
+            if r is None or o is None:
+                continue
+            b = T.world_to_base((r[0], r[1], r[5]), (o[0], o[1]))
+            ob = (b[0], b[1], o[2] - r[2])
+            if not o0:
+                o0.append(ob)
+            tx, ty = _tilt_axes(o[3:6], r[5])
+            rows.append({"t": round(node.sim - t0, 2), "x": round(r[0], 4), "y": round(r[1], 4), "yaw": round(r[5], 4),
+                         "roll": round(r[3], 4), "pitch": round(r[4], 4), "z": round(r[2], 4),
+                         "slip": round(math.dist(ob, o0[0]), 4), "dz": round(ob[2] - o0[0][2], 4),
+                         "tilt_bx": round(tx, 4), "tilt_by": round(ty, 4),
+                         "obj_tilt": round(max(abs(o[3]), abs(o[4])), 4)})
+    t0, w0 = node.sim, time.time()
+    th = threading.Thread(target=sampler, daemon=True)
+    th.start()
+    while node.sim - t0 < timeout_s and not w.done:
+        rclpy.spin_once(node, timeout_sec=0.02)
+    stop[0] = True
+    node.destroy_timer(tmr)
     for _ in range(5):
         node.cmd_vel.publish(Twist())
         node.spin_for(0.1)
+    node.destroy_subscription(sub)
+    th.join(timeout=10)
     node.spin_for(1.0)
-    r, o = state()
+    r = model_pose("gurdy")
+    gaps = [b - a for a, b in zip(sent, sent[1:])]
     dist = sum(math.dist((a["x"], a["y"]), (b["x"], b["y"])) for a, b in zip(rows, rows[1:]))
     T_ = rows[-1]["t"] if rows else 0.0
-    sl = [x["slip"] for x in rows if x["slip"] is not None]
-    return {"done": f.done, "path_m": round(L, 3), "walked_m": round(dist, 3), "sim_s": round(node.sim - t0, 1),
-            "wall_s": round(time.time() - w0, 1), "mean_speed": round(dist / T_, 4) if T_ else None,
-            "rtf": round((node.sim - t0) / (time.time() - w0), 3),
+    net = math.dist(pts[0], (r[0], r[1])) if r else None
+    sl = [x["slip"] for x in rows]
+    return {"done": bool(w.f.done), "aborted": w.aborted, "abort_t": None if w.abort_t is None else round(w.abort_t - t0, 2),
+            "path_m": round(L, 3), "walked_m": round(dist, 3), "net_m": None if net is None else round(net, 3),
+            "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1),
+            "mean_speed": round(dist / T_, 4) if T_ else None, "rtf": round((node.sim - t0) / (time.time() - w0), 3),
+            "cmd_period_max_s": round(max(gaps), 3) if gaps else None, "cmd_ticks": w.ticks, "stale_ticks": w.stale_ticks,
             "end_err_m": None if r is None else round(math.hypot(r[0] - pts[-1][0], r[1] - pts[-1][1]), 4),
-            "max_slip": max(sl) if sl else None, "final_slip": None if o is None or o0 is None else round(math.dist(o[:3], o0[:3]), 4),
-            "max_obj_tilt": max([x["obj_tilt"] for x in rows if x["obj_tilt"] is not None] or [None]) if rows else None,
+            "max_slip": max(sl) if sl else None, "final_slip": sl[-1] if sl else None,
+            "max_dz_drop": round(-min([x["dz"] for x in rows] or [0.0]), 4),
+            "max_tilt_bx": max([abs(x["tilt_bx"]) for x in rows] or [0.0]),
+            "max_tilt_by": max([abs(x["tilt_by"]) for x in rows] or [0.0]),
+            "max_obj_tilt": max([x["obj_tilt"] for x in rows] or [0.0]),
             "max_body_tilt": max([max(abs(x["roll"]), abs(x["pitch"])) for x in rows] or [0.0]),
             "min_body_z": min([x["z"] for x in rows] or [0.0]), "rows": rows}
 
@@ -285,7 +321,7 @@ def walk_probe(node, name, base_z, out, tag, wps, ig, dist=1.0, direction=(-1.0,
     save("held")
     r = model_pose("gurdy")
     pts = [(r[0], r[1]), (r[0] + direction[0] * dist, r[1] + direction[1] * dist)]
-    res["walk"] = walk_carry(node, name, pts, r[5])
+    res["walk"] = walk_carry(node, name, pts, r[5], cls=name.split("_", 1)[1].rsplit("_", 1)[0])
     save("held_after_walk")
     node.arm(list(reversed(wps[ig:-1])), 0.4)
     node.spin_for(0.5)
