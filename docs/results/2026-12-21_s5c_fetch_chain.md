@@ -364,3 +364,81 @@ Reading rule:
   sim-clock "gaps" (5.14: 0.44-0.51 s) are a clock artefact: the ROS sim clock freezes while the executor stalls; the
   sends themselves were <= 0.156 s apart.** PX4's ulog (0.2 s grid): trajectory_setpoint max 0.32 / 0.328 s.
 - Detections B: 40 (16 true, 24 false, 0 of the asked class + colour, 0 in pad/home zones).
+
+### 5.18 Run C (camera off) and the protective fix `detector_stop_on_return` (GAZEBO, drone phases, n=1 each)
+User 2026-12-21: C = d3 drone phase with camera off + inference off (S3-style geometric target camera), same rule, as
+the baseline with today's code; then d2 / d3 drone phases with `detector_stop_on_return` ON as a **protective fix
+while the cause is only partly found**.
+
+| run | camera / detector | result | est. error | touchdown (GT) | pad | uav_ugv min | contacts | WSL peak |
+|---|---|---|---|---|---|---|---|---|
+| C `d3_..._20261221T185711` | off / off | FOUND | 0.035 m | 0.245 m/s | 0.089 m | 1.544 m | 0 | 2712 MB |
+| d2 fix `d2_..._20261221T190000` | on / stops at RETURN (100.5 s) | FOUND | 0.055 m | **0.248 m/s** | 0.028 m | 1.955 m | 0 | 2833 MB |
+| d3 fix `d3_..._20261221T190230` | on / stops at RETURN (101.5 s) | FOUND | 0.050 m | **0.246 m/s** | 0.030 m | 1.544 m | 0 | 2880 MB |
+
+IMU continuity per phase (`scripts/ulog_imu_gaps.py`; search = arming to the first RETURN/LANDING state, return/landing
+= from there to touchdown). Columns: gaps > 12 ms /min, gaps > 20 ms /min, EKF time_slip growth ms/min.
+
+| d2 / d3 drone phase | search | return / landing | touchdown |
+|---|---|---|---|
+| YOLO, no fix: d2 135708 | 21.0 / 4.2 / 151 | 4.5 / 4.5 / 54 | 0.253 |
+| YOLO, no fix: d2 151902 | 50.2 / 7.2 / 280 | 52.8 / 13.2 / 387 | 0.229 |
+| YOLO, no fix: d2 161834 | 36.4 / 3.0 / 158 | 80.2 / 16.0 / 513 | 0.254 |
+| YOLO, no fix: d2 180355 | 40.7 / 4.3 / 223 | 36.2 / 4.5 / 154 | **0.356** |
+| YOLO, no fix: d3 164738 | 0.0 / 0.0 / 0 | 0.0 / 0.0 / 37 | 0.252 |
+| YOLO, no fix: d3 180654 | 21.9 / 1.7 / 162 | 113.9 / 21.7 / 456 | **0.397** |
+| A: inference skipped, d3 184400 | 2.8 / 0.9 / 19 | 6.2 / 1.0 / 62 | 0.250 |
+| B: low priority, d3 184842 | 8.7 / 1.7 / 83 | 0.0 / 0.0 / 41 | 0.246 |
+| **C: camera off, d3 185711** | 3.5 / 0.0 / 42 | 5.3 / 0.0 / 0 | 0.245 |
+| **fix: d2 190000** | 14.7 / 5.9 / 118 | **0.0 / 0.0 / 0** | 0.248 |
+| **fix: d3 190230** | 9.5 / 1.6 / 57 | **4.6 / 0.0 / 37** | 0.246 |
+
+- **Run C by the 5.17 rule** (whole flight, arming to AUTO_LAND): slip 38.6 ms/min, gaps > 12 ms 3.2 /min: also NOT in
+  the "no-YOLO range" (<= 25, <= 3), which came from the S3 runs of 2026-12-20/21 morning. So with today's code the
+  camera-off baseline itself sits just above that range. A (27.0 / 3.7) is at the same level as C (38.6 / 3.2).
+- Reading (made AFTER the results, therefore not a confirmation and no incident): with the camera on but no inference
+  (A) PX4's IMU stream is as continuous as with the camera off (C); the large gap rates (searching 15-50 /min, return
+  / landing up to 114 /min, time_slip up to 513 ms/min) appear only while YOLO inference runs. Lowering the inference
+  priority (B) did not remove them. Inference load is the likely source; still open: the mechanism by which an
+  inference load on a 12-CPU host makes PX4 miss IMU samples (n = 1 per configuration).
+- **Protective fix**: with `detector_stop_on_return` the return / landing phase is at the camera-off level (0.0 and
+  4.6 gaps > 12 ms /min, 0 gaps > 20 ms) and both touchdowns are <= 0.25 m/s (n = 1 each). The SEARCH phase still has
+  gaps (9.5-14.7 /min, slip 57-118 ms/min), so the vz estimate can still jump in flight (not at the floor). Limit: n = 2,
+  a clean landing without the fix also happened (d3 164738).
+- Setpoint stream, wall clock: max gap 0.158 / 0.151 / 0.141 s, 0 gaps > 0.2 s (sim-clock "gaps" 0.35-0.58 s with
+  25-50 frozen stamps: the clock artefact of 5.17).
+- Detections (asked class + colour false: 0 in all): d2 41 (4 true, 37 false), d3 47 (14 true, 33 false; 7 in the pad
+  / home zones, ignored). The detector stopped at RETURN, so no frames were inferred after 100.5 / 101.5 s.
+
+### 5.19 mini_toolbox grasp with the wrist-camera handle yaw (`results/s5a/grasp_servo_s5c_mini_toolbox_v1_20261221T190519`; GAZEBO rig, 1 ms, hexapod only)
+User's position: red mini_toolbox at (2.8, 5.2); object turned 0 / 37 / 74 / 111 / 148 deg per try; `UGV_WRIST_YAW=true`
+(flag `ugv_wrist_yaw`), servo on. **2 cm: 5/5. 7 cm: 4/5 (1 refusal), 0 knocked.** Every success lifted 0.050 m of
+the 0.05 m lift, 0 sank. Servo estimate 1.0-2.4 mm from the truth, 0-2 steps.
+
+| try | yaw | servo | handle yaw error | confidence | result |
+|---|---|---|---|---|---|
+| B0-B4 | 0 / 37 / 74 / 111 / 148 | ALIGNED(_ARM), 0 steps | 1.14 / 0.04 / 0.01 / **14.75** / 0.01 deg | 0.5 / 1 / 1 / **0.5** / 1 | 5 success |
+| C0-C4 | same | 1-2 steps | 2.81 / 0.10 / 0.05 / **15.02** / 0.09 deg | 0.5 / 1 / 1 / **0.48** / 1 | 4 success, C3 refused |
+
+- C3 refused correctly (confidence 0.48 < 0.5: handle top layer cut by the image border).
+- **Finding: B3 passed the gate at confidence exactly 0.5 with a 14.75 deg yaw error** (also a partial view: the
+  border halves the confidence) and still succeeded (the 2 cm bar in a 3.5 cm opening tolerates it). All 4 partial views
+  (confidence 0.5 / 0.48) had 1.1-15 deg error; the 6 full views 0.01-0.10 deg. Whether partial views should be
+  refused or re-viewed is the user's decision (not changed after this result).
+- Host: WSL peak 2740 MB, container 617 MB, CPU busy max 69 %.
+
+### 5.20 mini_cone carry walk (`results/s5a/grasp_walk_s5c_mini_cone_v1_20261221T191508`; GAZEBO rig, 1 ms, hexapod only)
+Lime mini_cone at the user's (6.8, 5.0); mode B (2 cm), servo, grasp, then a 1 m carry walk with the gurdy2 policy
+(CarryWalker, 20 Hz); n=5. **Grasp 5/5 (lifted 0.032-0.033 m of 0.05: sinks ~1.7 cm, as in 5.13). Walk 5/5 done, no
+abort**, 0.973-0.991 m net, mean speed 0.058-0.074 m/s (<= 0.08 limit), end error 0.018-0.031 m, cmd period max
+0.051-0.059 s, object tilt max 0.076-0.120 rad, body tilt max 0.061-0.066 rad, RTF 0.33-0.45.
+- **Held after the walk: 5/5 by the fingers** (robot's own sensor: both fingers at 0.0205 m on the cone before and after
+  the walk; a dropped object lets them close to ~0, as in the "empty" frames).
+- **Slip NOT measured:** every slip sample paired robot and cone poses 0.54-4.2 s apart in sim time (pose queries are
+  slow at RTF ~0.4), so all were dropped by the 0.25 s pairing rule; the raw 0.19-0.26 m values (tries 1-2) are
+  unsynchronised and not used.
+- **Finding for S7: the wrist held check does NOT fit the cone** (dev-tuned on can + extinguisher): it reads "fingers
+  not apart" at 0.0205 m and sees the cone body below the gripper (near 0.38-0.65), so it says "not held" even right
+  after the grasp. In the full chain a held cone would be reported as dropped (FAILED_DROPPED, no false FETCHED claim).
+  Not retuned (needs a class-specific rule; user's decision).
+- Host: WSL peak 2833 MB, container 697 MB, CPU busy max 54.5 %.
