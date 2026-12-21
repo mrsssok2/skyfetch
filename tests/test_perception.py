@@ -106,7 +106,13 @@ def test_detector_worker_never_blocks_the_caller_and_keeps_only_the_newest_frame
     rgb = lambda k: np.full((240, 320, 3), k, np.uint8)        # noqa: E731
     depth = np.full((240, 320), 1.5, np.float32)
     t0 = time.perf_counter()
-    for k in range(5):                                         # submitted while the worker is busy on frame 0
+    w.submit(0.0, rgb(0), depth, (1.0, 1.0, 1.0, 0.0))
+    assert time.perf_counter() - t0 < 0.05                    # never blocks
+    w0 = time.time()
+    while not calls and time.time() - w0 < 2.0:                # the worker is now busy on frame 0
+        time.sleep(0.005)
+    t0 = time.perf_counter()
+    for k in range(1, 5):                                      # submitted while it is busy
         w.submit(float(k), rgb(k), depth, (1.0, 1.0, 1.0, 0.0))
     assert time.perf_counter() - t0 < 0.05                    # never blocks
     time.sleep(0.05)
