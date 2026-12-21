@@ -179,5 +179,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-21 S4b (GAZEBO, n=1, yolo_detector + tiling + low_obstacle_layer + four S3 flags ON; `docs/results/2026-12-21_s4b_mission.md`): **FOUND correct** (error 0.068 m), seen from room A through door A-B at 108.4 s, pad 0.054 m, 0 contacts, no safety stop. 45 detections: 14 true, 31 false (traffic_cone 20 on walls, can 5, small_box 4 = home marker + can confusion), none of the asked class+colour. Chair never approached (3.3 m): avoidance NOT exercised. **Offboard stream gaps up to 0.896 s (COM_OF_LOSS_T 1.0): detector in the control thread (INC-2026-12-21-03, worker-thread fix, NOT flown)**; an older gap source (<= 0.608 s in S3 run 8) is open.
 
+- 2026-12-21 S5a grasp dev runs (GAZEBO, hexapod + arm, 1 ms, n=5 per object per mode; `docs/results/2026-12-21_s5a_grasp.md`) — GATE: top-down grasp (gurdy3 analytic IK copy, direct joint goals, -3 N contact grip) aimed at the TRUE position: can 5/5, mini_extinguisher 5/5; aimed 2 cm off (drone error): can 1/5, extinguisher 0/5 (2 knocked). Gripper 8 cm vs can 6.6 cm leaves ~0.7 cm. Waiting for the user's decision (wrist-camera servo / wider gripper / body-camera re-locate).
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
