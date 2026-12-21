@@ -75,6 +75,7 @@ fetch_chain:                   # S5c (flag ugv_fetch_chain, design.md §12.18)
   drone_keepout_m: 0.69        # hexapod centre vs the landed drone: drone half-span 0.30 + footprint 0.34 + 0.05
   low_keepout_m: 0.39          # hexapod centre vs a low object the drone's depth camera recorded: footprint 0.34 + 0.05
   target_exclude_m: 0.30       # low cells this close to the target estimate are the target itself
+  self_exclude_m: 0.45         # low cells this close to home are the hexapod itself (no object may lie < 0.8 m from home)
   backoff_m: 0.20              # step away from the put-down object before standing
   drop_slip_m: 0.03            # REPORT ONLY (ground truth): object moved this far in the gripper = dropped
 mission:

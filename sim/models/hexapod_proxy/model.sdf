@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- S5c drone phase (4 ms): a STATIC stand-in for the hexapod standing at home (footprint r 0.34 m, body ~0.2 m high).
+     The real hexapod needs the 1 ms step (design.md §12.6); the drone phase only needs its position and shape. -->
+<sdf version="1.9">
+  <model name="hexapod_proxy">
+    <static>true</static>
+    <link name="l">
+      <collision name="c"><pose>0 0 0.1 0 0 0</pose><geometry><cylinder><radius>0.3</radius><length>0.2</length></cylinder></geometry></collision>
+      <visual name="v"><pose>0 0 0.1 0 0 0</pose><geometry><cylinder><radius>0.3</radius><length>0.2</length></cylinder></geometry></visual>
+    </link>
+  </model>
+</sdf>

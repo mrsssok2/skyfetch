@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- S5c hexapod phase (1 ms): a STATIC stand-in for the landed x500 at its end-of-drone-phase pose (0.6 x 0.6 m, 0.25 m high). -->
+<sdf version="1.9">
+  <model name="drone_proxy">
+    <static>true</static>
+    <link name="l">
+      <collision name="c"><pose>0 0 0.125 0 0 0</pose><geometry><box><size>0.6 0.6 0.25</size></box></geometry></collision>
+      <visual name="v"><pose>0 0 0.125 0 0 0</pose><geometry><box><size>0.6 0.6 0.25</size></box></geometry></visual>
+    </link>
+  </model>
+</sdf>

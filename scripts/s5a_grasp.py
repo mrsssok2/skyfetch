@@ -169,7 +169,45 @@ class ServoRig:
         self.n.spin_for(2.0)
 
 
-def one_try(node, sampler, obj, name, mode, k, base_z, servo=False):
+def carry(node, name, base_z, step, dist=1.0, direction=(-1.0, 0.0), turn=0.5, yaw_step=0.05, speed=0.08):
+    """S5c carry-slip probe: while holding, teleport the robot `dist` m in `step` m steps (world direction, yaw kept),
+    then turn `turn` rad in yaw_step steps; physics runs step/speed sim s between steps. After every step: the object
+    in the base frame (ground truth, report only) and the fingers. -> dict."""
+    rp = model_pose("gurdy")
+    x, y, yaw = rp[0], rp[1], rp[5]
+
+    def obj_b():
+        r, o = model_pose("gurdy"), model_pose(name)
+        if r is None or o is None:
+            return None
+        b = T.world_to_base((r[0], r[1], r[5]), (o[0], o[1]))
+        return (b[0], b[1], o[2] - r[2])
+
+    m0 = obj_b()
+    rows, n = [], max(1, round(dist / step))
+    plan = [(x + direction[0] * dist * k / n, y + direction[1] * dist * k / n, yaw, step / speed) for k in range(1, n + 1)]
+    nt = max(1, round(abs(turn) / yaw_step))
+    xe, ye = plan[-1][0], plan[-1][1]
+    plan += [(xe, ye, yaw + turn * k / nt, yaw_step * 0.26 / speed) for k in range(1, nt + 1)]
+    w0, t0 = time.time(), node.sim
+    for i, (px, py, pyaw, dt) in enumerate(plan):
+        set_pose("gurdy", px, py, base_z, pyaw)
+        node.spin_for(dt)
+        m = obj_b()
+        f = [node.js.get(j) for j in FINGERS]
+        rows.append({"i": i, "turn": i >= n, "slip": None if m is None or m0 is None else round(math.dist(m, m0), 4),
+                     "dz": None if m is None or m0 is None else round(m[2] - m0[2], 4),
+                     "fingers": [None if v is None else round(v, 4) for v in f]})
+        if m is not None and m0 is not None and math.dist(m, m0) > 0.03:
+            break
+    sl = [r["slip"] for r in rows if r["slip"] is not None]
+    return {"step": step, "n_steps": len(rows), "planned": len(plan), "max_slip": max(sl) if sl else None,
+            "final_slip": sl[-1] if sl else None, "dropped": bool(sl and sl[-1] > 0.03),
+            "max_slip_turn": max([r["slip"] for r in rows if r["turn"] and r["slip"] is not None] or [0.0]),
+            "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1), "rows": rows}
+
+
+def one_try(node, sampler, obj, name, mode, k, base_z, servo=False, carry_step=None):
     a, robot = T.load()
     off = MODE_OFFSETS[mode][k % 5]
     rec = {"class": obj["class"], "mode": mode, "try": k, "offset": [round(v, 4) for v in off]}
@@ -246,6 +284,10 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False):
     rec["samples"] = {"lift": len(lift_z), "hold": len(hold_z)}
     rec["true_obj_in_base_at_close"] = None if xy_close is None else \
         [round(v, 4) for v in T.world_to_base((pl["x"], pl["y"], pl["yaw"]), xy_close)]
+    if carry_step is not None and rec["outcome"] == "success":
+        rec["carry"] = carry(node, name, base_z, carry_step)
+        node.arm(list(reversed(wps[ig:-1])), 0.4)          # put down (S5c put-down motion)
+        node.spin_for(0.5)
     node.gripper(GRIP_OPEN)
     node.spin_for(1.0)
     node.arm([a.poses["folded"]], 2.0)
@@ -256,8 +298,11 @@ def one_try(node, sampler, obj, name, mode, k, base_z, servo=False):
 def main():
     out, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5
     modes = (sys.argv[3] if len(sys.argv) > 3 else "A,B").split(",")
-    servo = len(sys.argv) > 4 and sys.argv[4] == "servo"
-    dev = yaml.safe_load(open("/home/ubuntu/skyfetch/tests/dev/s5a_dev_v1.yaml"))
+    servo = len(sys.argv) > 4 and sys.argv[4] in ("servo", "probe")
+    probe = [float(v) for v in os.environ.get("PROBE_STEPS", "").split(",") if v] if sys.argv[4:5] == ["probe"] else []
+    dev = yaml.safe_load(open(os.environ.get("DEV", "/home/ubuntu/skyfetch/tests/dev/s5a_dev_v1.yaml")))
+    if probe:
+        dev["objects"] = [o for o in dev["objects"] if o["class"] == "can"]
     sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
     from gurdy_core.robot import load_robot
     base_z = load_robot("/home/ubuntu/skyfetch/ros2_ws/src/gurdy_description/config/robot.yaml").stance["body_height"] + 0.005
@@ -277,8 +322,9 @@ def main():
             node.spin_for(1.0)
             sampler = PoseSampler(node, name)
             for mode in modes:
-                for k in range(n):
-                    rec, stop = one_try(node, sampler, obj, name, mode, k, base_z, servo=servo)
+                for k in range(len(probe) if probe else n):
+                    rec, stop = one_try(node, sampler, obj, name, mode, k, base_z, servo=servo,
+                                        carry_step=probe[k] if probe else None)
                     rec["servo_on"] = servo
                     rows.append(rec)
                     fh.write(json.dumps(rec) + "\n")
@@ -286,7 +332,8 @@ def main():
                     sv = rec.get("servo") or {}
                     print(json.dumps({**{x: rec.get(x) for x in ("class", "mode", "try", "outcome", "lifted", "sank", "knocked",
                                                                  "detail", "fingers_hold")},
-                                      **({"servo": {x: sv.get(x) for x in ("code", "steps", "residual", "est_err_m")}} if sv else {})}),
+                                      **({"servo": {x: sv.get(x) for x in ("code", "steps", "residual", "est_err_m")}} if sv else {}),
+                                      **({"carry": {x: v for x, v in rec["carry"].items() if x != "rows"}} if rec.get("carry") else {})}),
                           flush=True)
                     if stop:
                         break

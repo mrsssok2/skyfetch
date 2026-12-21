@@ -65,6 +65,9 @@ class MissionNode(Node):
         self.declare_parameter("door_passage_edges", False)
         self.declare_parameter("yolo_detector", False)
         self.declare_parameter("low_obstacle_layer", False)
+        # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
+        # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
+        self.declare_parameter("ugv_at_home", False)
         self.overrides = {k: bool(self.get_parameter(k).value)
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
                                     "yolo_detector", "low_obstacle_layer")}
@@ -92,6 +95,8 @@ class MissionNode(Node):
         self.safety_stop = None
         self.mission = None
         self.never = NeverMonitor(self.scfg)
+        self.ugv_xy = W.HOME if self.get_parameter("ugv_at_home").value else None
+        self.uav_ugv_min = None            # min horizontal drone-hexapod distance while airborne (ground truth)
         self.gt = None
         self.gt_prev = None
         self.trace = []                    # (t, state, gt x, y, z, px4 x, y, z)
@@ -294,14 +299,18 @@ class MissionNode(Node):
             ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
                                      "color": self.get_parameter("ask_color").value})
             self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
-        self.mission.tick(t, self.dt, [], None)
+        self.mission.tick(t, self.dt, [], self.ugv_xy)
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
             self.state_log.append((round(t, 2), self.mission.state))
         if self.gt is not None:
             gx, gy, gz = self.gt[1:]
             vxy, vz = self.gt_vel()
             s = self.px4.status()
-            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], [], None)
+            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], [], self.ugv_xy)
+            if self.ugv_xy is not None and s["armed"] and not s["landed"]:
+                d = math.hypot(gx - self.ugv_xy[0], gy - self.ugv_xy[1])
+                if self.uav_ugv_min is None or d < self.uav_ugv_min[0]:
+                    self.uav_ugv_min = (round(d, 3), round(t, 2), self.mission.state)
             self.door_track.append((round(t, 3), round(gx, 4), round(gy, 4), round(gz, 4)))
             if self.never.events and self.safety_stop is None:
                 self.safety_stop = {"t": round(t, 2), "events": dict(self.never.events), "state": self.mission.state}
@@ -381,7 +390,11 @@ class MissionNode(Node):
                                   "blocking_cells": [[round(g.to_world(k % g.w, k // g.w)[0], 2),
                                                       round(g.to_world(k % g.w, k // g.w)[1], 2),
                                                       round(m.low.height.get(k, 0.0), 3)] for k in occ][:400],
-                                  "last": m.low.last}
+                                  "last": m.low.last,
+                                  # S5c handoff: every recorded low cell (x, y, height) for the hexapod's route
+                                  "recorded_cells": [[round(g.to_world(k % g.w, k // g.w)[0], 2),
+                                                      round(g.to_world(k % g.w, k // g.w)[1], 2),
+                                                      round(m.low.height.get(k, 0.0), 3)] for k in m.low.recorded()][:4000]}
             if self.watch is not None and m is not None and m.target is not None:     # report only: truth vs estimate
                 tx, ty = self.watch.obj["x"], self.watch.obj["y"]
                 r["target"]["estimate_xy"] = [round(v, 3) for v in m.target.mean[:2]]
@@ -389,6 +402,12 @@ class MissionNode(Node):
         g = getattr(self, "guard", None)
         r["ignored_detections"] = None if m is None else m.ignored_detections
         r["stream_guard"] = None if g is None else {"resends": g.resends, "max_control_thread_gap_s": round(g.max_main_gap, 3)}
+        r["uav_ugv"] = None if self.ugv_xy is None else {"ugv_xy": list(self.ugv_xy),
+                                                           "min_airborne": self.uav_ugv_min}   # (m, t, state)
+        if m is not None:                                    # S5c handoff: the drone's OWN end state (PX4), not truth
+            st_end, s_end = m.f.state(), self.px4.status()
+            r["px4_end"] = {"xy": [round(st_end.x, 3), round(st_end.y, 3)], "landed": bool(s_end["landed"]),
+                            "armed": bool(s_end["armed"])}
         r["contact_msgs_total"] = len(self.contacts)
         r["contacts"] = self.contacts[:100]
         if self.gt is not None:

@@ -55,6 +55,8 @@ def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None) -> list[
     for x, y, *_ in h["low_cells"]:
         if exclude_xy is not None and math.hypot(x - exclude_xy[0], y - exclude_xy[1]) <= c["target_exclude_m"]:
             continue
+        if math.hypot(x - W.HOME[0], y - W.HOME[1]) <= c["self_exclude_m"]:
+            continue                                  # the hexapod itself, seen by the drone while standing at home
         discs.append((x, y, c["low_keepout_m"]))
     return G.blocked_mask(g, u["clearance_m"], unknown_blocked=False, discs=discs)
 

@@ -10,10 +10,12 @@ REPO=$(pwd)
 N=${N:-5}
 MODES=${MODES:-A,B}
 SERVO=${SERVO:-}                       # SERVO=servo: S5b wrist-camera visual servo before the grasp (flag ugv_visual_servo)
+DEV=${DEV:-tests/dev/s5a_dev_v1.yaml}     # S7 readiness: DEV=tests/dev/s5c_small_box_v1.yaml
+PROBE_STEPS=${PROBE_STEPS:-}             # S5c carry-slip probe: SERVO=probe PROBE_STEPS=0.02,0.01,0.005 (can, mode A)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s5a_grasp" || exit 1
-out=results/s5a/grasp${SERVO:+_servo}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
-echo "modes=$MODES servo=${SERVO:-off} n=$N" > "$out/config.txt"
+out=results/s5a/grasp${SERVO:+_$SERVO}_$(basename "$DEV" .yaml)_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
+echo "modes=$MODES servo=${SERVO:-off} n=$N dev=$DEV probe=$PROBE_STEPS" > "$out/config.txt"
 cin=/home/ubuntu/skyfetch/$out
 cleanup() {
   kill "${sampler:-}" "${psamp:-}" 2>/dev/null || true
@@ -51,7 +53,7 @@ grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controlle
 sleep 8
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e

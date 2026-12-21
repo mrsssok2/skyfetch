@@ -13,7 +13,7 @@ NAME=skyfetch_s3_$$
 REPO=$(pwd)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s3_$MODE" || exit 1
-out=results/s3/${MODE}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
+out=${OUT:-results/s3/${MODE}_$(date +%Y%m%dT%H%M%S)}; mkdir -p "$out"      # OUT: S5c chain runs put the drone phase in their own dir
 cin=/home/ubuntu/skyfetch/$out
 WORLD=skyfetch_lab
 UAV=x500_lidar_0
@@ -97,6 +97,14 @@ PY
   sleep 2
   for n in $(grep -v '^ARGS' "$out/objects.tsv" | cut -f1); do echo "== $n"; dx "gz model -m $n -p" 2>&1 | grep -A2 Pose; done > "$out/object_poses.txt" || true
   echo "scenario $SCENARIO: $(grep -vc '^ARGS' "$out/objects.tsv") objects spawned; $TARGET_ARGS"
+fi
+# S5c drone phase (UGV_HOME=true, design.md §12.18): a static stand-in for the hexapod at home; the node keeps the uav_ugv
+# distance from it and the never-monitor checks it
+if [ "${UGV_HOME:-false}" = true ]; then
+  dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+      --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/hexapod_proxy/model.sdf\" name: \"hexapod_proxy\" pose: {position: {x: 1.0, y: 3.0, z: 0}}'" \
+      >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn hexapod_proxy failed"; exit 8; }
+  TARGET_ARGS="${TARGET_ARGS:-} -p ugv_at_home:=true"
 fi
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \
@@ -196,6 +204,10 @@ echo "contact_probe: wall-collision lines before=${n0:-0} after=${n1:-0} (positi
 dx "cd /home/ubuntu/skyfetch && for f in $cin/ulog/*/*.ulg; do python3 scripts/ulog_gaps.py \$f; done" > "$out/setpoint_gaps.json" 2>&1 || true
 set -e
 dx "gz model -m $UAV -p" > "$out/gz_pose_end.txt" 2>&1 || true
+if [ -n "${SCENARIO:-}" ]; then                 # S5c: the world state at the end of the drone phase (carried into phase 2)
+  for n in $(grep -v '^ARGS' "$out/objects.tsv" | cut -f1); do echo "== $n"; dx "gz model -m $n -p" 2>&1 | grep -A2 Pose; done \
+    > "$out/object_poses_end.txt" || true
+fi
 ncontact=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/contacts.txt" 2>/dev/null || true)
 [ -f "$out/contact_probe.txt" ] && ncontact="${n0:-0} during the flight; probe: $(cat "$out/contact_probe.txt")"
 {

@@ -93,3 +93,16 @@ def test_steps_and_yaw_steps_never_exceed_the_step():
     assert s[-1] == pts[-1]
     ys = FC.yaw_steps(3.0, -3.0, 0.05)                        # across +-pi: the short way (0.28 rad)
     assert len(ys) == math.ceil((2 * math.pi - 6.0) / 0.05) and abs(ys[-1] - -3.0) < 1e-9
+
+
+def test_the_hexapod_seen_at_home_by_the_drone_does_not_block_its_own_route():
+    from skyfetch_core.config import load_yaml
+    from skyfetch_core import grid as G
+    cfg = load_yaml("mission.yaml")
+    g = G.Grid(84, 84, 0.1, (-0.2, -0.2), fill=G.FREE)
+    h = {"drone": {"xy": [1.0, 1.0]}, "low_cells": [[1.05, 3.05, 0.2], [0.85, 2.95, 0.2], [2.0, 2.0, 0.1]]}
+    b = FC.blocked_for_hexapod(g, h, cfg)
+    ix, iy = g.to_cell(1.0, 3.0)
+    assert not b[iy * g.w + ix]                               # home stays passable
+    jx, jy = g.to_cell(2.0, 2.0)
+    assert b[jy * g.w + jx]                                   # a real low object still blocks

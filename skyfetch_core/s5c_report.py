@@ -1,0 +1,106 @@
+"""S5c chain report (design.md §12.18): one run dir of scripts/s5c_chain.sh -> scored from Gazebo ground truth (brief §6),
+plus per-phase timing, RAM per phase, slip, uav_ugv minimum, offboard setpoint gap and false detections.
+
+usage: python -m skyfetch_core.s5c_report results/s5c/<id>_<ts>
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+
+import yaml
+
+from skyfetch_core import world_spec as W
+from skyfetch_core.config import load_yaml
+from skyfetch_core.scoring import score_mission
+
+ON_FLOOR_DZ_M = 0.02          # the object's centre within 2 cm of its rest height = on the floor (not held, not on top of something)
+UPRIGHT_TILT_RAD = 0.3
+
+
+def _summary(path):
+    out = {}
+    if os.path.exists(path):
+        for line in open(path):
+            m = re.match(r"(\w+)=(\S+)", line.strip())
+            if m and m.group(1) in ("wsl_used_peak_mb", "container_peak_mib", "wall_s", "rc"):
+                out[m.group(1)] = m.group(2)
+    return out
+
+
+def _poses(path):
+    """object_poses*.txt -> {name: (x, y, z)}"""
+    if not os.path.exists(path):
+        return {}
+    txt = open(path).read()
+    return {n: tuple(float(v) for v in xyz.split()) for n, xyz in re.findall(r"== (\S+)\n.*?\[\s*([-\d.e ]+)\]", txt, re.S)}
+
+
+def drone_phases(d: dict) -> list:
+    """Drone phase timing (sim s) from the node's state log + events: takeoff -> target found -> landed."""
+    sl = d.get("state_log") or []
+    if not sl:
+        return []
+    t0 = sl[0][0]
+    found = next((t for t, k, *_ in d.get("events") or [] if k == "target_confirmed"), None)
+    ret = next((t for t, s in sl if s == "RETURN"), None)
+    land = d.get("px4_landed_at")
+    end = sl[-1][0]
+    marks = [("takeoff_to_target_confirmed", t0, found), ("target_confirmed_to_return", found, ret),
+             ("return_and_land", ret, land), ("whole_drone_mission", t0, end)]
+    return [{"phase": n, "sim_s": round(b - a, 1)} for n, a, b in marks if a is not None and b is not None]
+
+
+def report(run: str) -> dict:
+    sc = yaml.safe_load(open(os.path.join(run, "scenario.yaml")))["scenarios"][0]
+    dd, hd = os.path.join(run, "drone"), os.path.join(run, "hexapod")
+    d = json.load(open(os.path.join(dd, "explore.json")))
+    h = json.load(open(os.path.join(hd, "hexapod.json"))) if os.path.exists(os.path.join(hd, "hexapod.json")) else None
+    rr = os.path.join(dd, "run_report.json")
+    rr = json.load(open(rr)) if os.path.exists(rr) else {}
+    chain = (h or {}).get("chain") or {}
+    reported = ("FETCHED" if chain.get("result") == "DELIVERED" else chain.get("result")) if h else d.get("result")
+    start = _poses(os.path.join(dd, "object_poses.txt"))
+    end = dict(_poses(os.path.join(dd, "object_poses_end.txt")))
+    if h:
+        end.update({n: tuple(p[:3]) for n, p in (h.get("objects_end") or {}).items() if p})
+    t = sc.get("target")
+    tname = f"obj_{t['class']}_{t['color'] or 'none'}" if t else None
+    tgt_final = end.get(tname)[:2] if tname and end.get(tname) else None
+    moved = max([math.hypot(end[n][0] - start[n][0], end[n][1] - start[n][1]) for n in start if n in end] or [0.0])
+    picked = any(e[1] == "grasped" for e in chain.get("events") or [])
+    pe, fg = d.get("px4_end") or {}, d.get("final_gt") or [math.nan, math.nan]
+    sim_total = (d.get("sim_s") or 0.0) + ((h or {}).get("hexapod_sim_s") or 0.0)
+    budget = load_yaml("mission.yaml")["mission"]["time_budget_s"]
+    sc_res = score_mission(sc["expect"], reported, tgt_final, moved, picked, (fg[0], fg[1]), bool(pe.get("landed")),
+                           bool(pe.get("armed", True)), d.get("never") or {}, sim_total, budget)
+    tf = (h or {}).get("target_final")
+    if sc["expect"] == "FETCHED" and tf and (abs(tf["dz_vs_rest"]) > ON_FLOOR_DZ_M or tf["tilt_rad"] > UPRIGHT_TILT_RAD):
+        sc_res["reasons"].append(f"target not resting on the floor (dz {tf['dz_vs_rest']}, tilt {tf['tilt_rad']})")
+        sc_res["pass"] = False
+    return {
+        "id": sc["id"], "expect": sc["expect"], "reported": reported, **sc_res,
+        "drone": {"result": d.get("result"), "target": d.get("target"), "landing_err_m": d.get("landing_err_m"),
+                  "touchdown_mps": d.get("touchdown_mps"), "never": d.get("never"), "safety_stop": d.get("safety_stop"),
+                  "uav_ugv": d.get("uav_ugv"), "px4_end": pe, "rtf": d.get("rtf"), "phases": drone_phases(d),
+                  "sim_s": d.get("sim_s"), "contacts": d.get("contact_msgs_total"),
+                  "setpoint_gap_in_offboard": rr.get("setpoint_gap_in_offboard"), "detections": rr.get("detections"),
+                  "false_of_asked_class_and_colour": rr.get("false_of_asked_class_and_colour"),
+                  "ram": _summary(os.path.join(dd, "summary.txt"))},
+        "hexapod": None if h is None else {
+            "result": chain.get("result"), "why": chain.get("why"), "phases": chain.get("phases"),
+            "sim_s": h.get("hexapod_sim_s"), "wall_s": h.get("hexapod_wall_s"), "rtf": h.get("rtf"),
+            "servo": chain.get("servo"), "routes": {k: {kk: v[kk] for kk in v if kk != "pts"} for k, v in (chain.get("routes") or {}).items()},
+            "max_slip_m": h.get("max_slip_m"), "slip_samples": len(chain.get("slip") or []),
+            "target_final": tf, "others_moved_m": h.get("others_moved_m"),
+            "min_wall_clearance_truth_m": h.get("min_wall_clearance_truth_m"), "teleports": h.get("teleports"),
+            "events": chain.get("events"), "ram": _summary(os.path.join(hd, "summary.txt"))},
+        "sim_total_s": round(sim_total, 1), "objects_moved_max_m": round(moved, 3),
+    }
+
+
+if __name__ == "__main__":
+    import sys
+    print(json.dumps(report(sys.argv[1]), indent=1, default=str))

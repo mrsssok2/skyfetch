@@ -1,0 +1,132 @@
+"""S5c hexapod phase in Gazebo (1 ms; flag ugv_fetch_chain; design.md §12.18). Runs skyfetch_core.fetch_chain on the
+Gazebo hexapod: teleport-walk (set_pose), wrist RGB-D servo (S5b), top-down grasp, carry, put down.
+The robot gets ONLY the handoff built from the drone phase (result, target estimate, map, recorded low cells, drone's
+own end pose). Ground truth (gz model poses) is used for the slip measurement and the final score only.
+
+usage (in the container, after scripts/s5c_hexapod.sh spawned everything):
+  python3 scripts/s5c_hexapod.py OUT_DIR DRONE_DIR
+"""
+import json
+import math
+import os
+import sys
+import time
+
+import yaml
+
+sys.path.insert(0, "/home/ubuntu/skyfetch")
+sys.path.insert(0, "/home/ubuntu/skyfetch/scripts")
+sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
+import rclpy  # noqa: E402
+
+from s5a_grasp import FINGERS, Rig, ServoRig, model_pose, set_pose  # noqa: E402
+from skyfetch_core import fetch_chain as FC  # noqa: E402
+from skyfetch_core import grasp_topdown as T  # noqa: E402
+from skyfetch_core import servo as SV  # noqa: E402
+from skyfetch_core import world_spec as W  # noqa: E402
+from skyfetch_core.config import load_yaml  # noqa: E402
+
+
+def handoff_from_drone_dir(d: str, ask: dict) -> dict:
+    j = json.load(open(os.path.join(d, "explore.json")))
+    low = (j.get("low_obstacles") or {}).get("recorded_cells") or []
+    pe = j.get("px4_end") or {}
+    drone = {"result": j["result"], "target": {"estimate_xy": (j.get("target") or {}).get("estimate_xy")},
+             "map": j["maps"]["mission_0.1"], "low_cells": low, "drone_xy": pe.get("xy"),
+             "landed": pe.get("landed", False), "armed": pe.get("armed", True)}
+    return FC.make_handoff(drone, ask)
+
+
+class GazeboPort:
+    def __init__(self, node, base_z, target_name):
+        self.n, self.base_z, self.target = node, base_z, target_name
+        self.poses = []                                    # every commanded pose (route clearance report)
+        self.teleports = 0
+
+    def now(self):
+        return self.n.sim
+
+    def pose(self):
+        p = model_pose("gurdy")                            # localisation from the simulator (same limit as the drone, R14)
+        return p[0], p[1], p[5]
+
+    def teleport(self, x, y, yaw):
+        set_pose("gurdy", x, y, self.base_z, yaw)
+        self.teleports += 1
+        self.poses.append((round(x, 3), round(y, 3), round(yaw, 3)))
+
+    def wait(self, s):
+        self.n.spin_for(s)
+
+    def arm(self, qs, dt):
+        return self.n.arm(qs, dt)
+
+    def gripper(self, effort):
+        self.n.gripper(effort)
+
+    def fingers(self):
+        return [self.n.js.get(f) for f in FINGERS]
+
+    def servo(self, cls, prior_xy):
+        self.n.arm([SV.view_q(cls)], 2.0)
+        self.n.spin_for(1.0)
+        try:
+            r = SV.run(ServoRig(self.n, self.base_z), cls, prior_xy=prior_xy)
+        except Exception as e:                             # noqa: BLE001 - recorded as a servo failure
+            return {"ok": False, "code": f"exception {e!r}", "steps": None, "xy": None}
+        xy = None if r.obs is None or r.obs.xy is None else [float(v) for v in r.obs.xy]
+        return {"ok": bool(r.ok), "code": r.code, "steps": r.steps, "xy": xy}
+
+    def measure(self):                                     # GROUND TRUTH, report only (slip)
+        r, o = model_pose("gurdy"), model_pose(self.target)
+        if r is None or o is None:
+            return None
+        b = T.world_to_base((r[0], r[1], r[5]), (o[0], o[1]))
+        return (b[0], b[1], o[2] - r[2])
+
+
+def main():
+    out, ddir = sys.argv[1], sys.argv[2]
+    sc = yaml.safe_load(open(os.path.join(ddir, "scenario.yaml")))["scenarios"][0]
+    cfg = load_yaml("mission.yaml")
+    h = handoff_from_drone_dir(ddir, sc["ask"])
+    json.dump(h, open(os.path.join(out, "handoff.json"), "w"))
+    names = [l.split("\t")[0] for l in open(os.path.join(ddir, "objects.tsv")) if not l.startswith("ARGS")]
+    t = sc.get("target")
+    tname = f"obj_{t['class']}_{t['color'] or 'none'}" if t else None
+    from gurdy_core.robot import load_robot
+    base_z = load_robot("/home/ubuntu/skyfetch/ros2_ws/src/gurdy_description/config/robot.yaml").stance["body_height"] + 0.005
+    rclpy.init()
+    node = Rig()
+    node.ac.wait_for_server(timeout_sec=60)
+    node.spin_for(1.0)
+    start = {n: model_pose(n) for n in names}
+    w0, s0 = time.time(), node.sim
+    port = GazeboPort(node, base_z, tname)
+    rec = FC.Chain(port, cfg).run(h)
+    wall, sim = time.time() - w0, node.sim - s0
+    node.spin_for(2.0)
+    end = {n: model_pose(n) for n in names}
+    res = {"chain": rec, "hexapod_sim_s": round(sim, 1), "hexapod_wall_s": round(wall, 1),
+           "rtf": round(sim / wall, 3) if wall > 0 else None, "teleports": port.teleports,
+           "objects_start": start, "objects_end": end, "target_name": tname}
+    if tname and end.get(tname) and start.get(tname):
+        e, s = end[tname], start[tname]
+        res["target_final"] = {"xy": [round(e[0], 4), round(e[1], 4)], "z": round(e[2], 4),
+                               "dz_vs_rest": round(e[2] - s[2], 4), "tilt_rad": round(max(abs(e[3]), abs(e[4])), 3),
+                               "home_dist_m": round(math.hypot(e[0] - W.HOME[0], e[1] - W.HOME[1]), 4)}
+    res["others_moved_m"] = {n: round(math.hypot(end[n][0] - start[n][0], end[n][1] - start[n][1]), 4)
+                             for n in names if n != tname and end.get(n) and start.get(n)}
+    cl = [W.dist_to_walls(x, y) - T.FOOT_R for x, y, _ in port.poses]
+    res["min_wall_clearance_truth_m"] = round(min(cl), 3) if cl else None     # footprint edge to the true walls
+    res["max_slip_m"] = max(rec["slip"]) if rec["slip"] else None
+    res["fingers_end"] = port.fingers()
+    json.dump(res, open(os.path.join(out, "hexapod.json"), "w"), indent=1, default=str)
+    print("RESULT " + json.dumps({k: res.get(k) for k in ("hexapod_sim_s", "hexapod_wall_s", "rtf", "target_final",
+                                                          "others_moved_m", "max_slip_m", "min_wall_clearance_truth_m")}
+                                 | {"result": rec["result"], "why": rec.get("why"), "phases": rec["phases"]}, default=str))
+    rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
