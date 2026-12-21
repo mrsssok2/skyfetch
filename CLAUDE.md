@@ -173,5 +173,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-21 S4a rig (GAZEBO, camera-only rig, n=1; `docs/results/2026-12-21_s4a_rig.md`) — DECISION GATE: det_v32_s from 1.0 m, 239 frames: recall mini_toolbox 42/45, mini_cone 23/29, chair 32/45, can 10/22, mini_extinguisher 11/28, **small_box (S4b target) 5/26**; position error median 0.013-0.031 m for small objects (chair 0.295); colour 91/91; FP 0.347/frame (small classes 0.033); 37.4 ms/frame. Rig RTF 0.065 (cause not found). Open before S4b: chair (0.925 m) is below the lidar plane and above the drone's gear -> unseen obstacle; 5 distractors > brief's 4. Waiting for the user's decision.
 
+- 2026-12-21 Part B step 10 (R13) cause FOUND (GAZEBO A/B, n=4 folds per step; `docs/results/2026-12-21_partb_arm_fold.md`): at the 4 ms step the arm joints chatter around the pose (sign flip every sample, up to 4.8 rad/s, within 0.03 rad) and never satisfy stopped_velocity_tolerance 0.05 -> 4/4 ABORTED; at 1 ms 4/4 SUCCEEDED. Fix = user's decision (arm at 1 ms only / effort PD / position gain); no incident until fixed. Step 11 (grasp) NOT started: needs a multi-thousand-line gurdy3 port -> own plan.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
