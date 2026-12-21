@@ -40,6 +40,7 @@ from skyfetch_core.safety import SafetyFilter
 from skyfetch_core.s3_report import crossings, doors_found, gap_kind, rooms_explored
 from skyfetch_core.scoring import NeverMonitor
 from skyfetch_core.slam_diag import SlamDiag
+from skyfetch_core.stream_guard import StreamGuard
 from skyfetch_uav.px4_ros import Px4Ros
 
 LIDAR_Z = 0.15
@@ -278,7 +279,9 @@ class MissionNode(Node):
         if self.mission is None:
             if not (self.px4.connect() and self.px4.ready()):
                 return
-            flight = Flight(self.px4, SafetyFilter(self.scfg), self.cfg)
+            # the offboard stream must not stop while this thread plans / maps (INC-2026-12-21-04, -03)
+            self.guard = StreamGuard(self.px4)
+            flight = Flight(self.guard, SafetyFilter(self.scfg), self.cfg)
             self.mission = Mission(flight, flight.safety, self.cfg, self.grid, overrides=self.overrides)
             self.mission.door_map = self.fine
             self.get_logger().info(f"PX4 connected; flags {self.overrides} (door_align={self.mission.door_align})")
@@ -383,6 +386,8 @@ class MissionNode(Node):
                 tx, ty = self.watch.obj["x"], self.watch.obj["y"]
                 r["target"]["estimate_xy"] = [round(v, 3) for v in m.target.mean[:2]]
                 r["target"]["error_m"] = round(math.hypot(m.target.mean[0] - tx, m.target.mean[1] - ty), 3)
+        g = getattr(self, "guard", None)
+        r["stream_guard"] = None if g is None else {"resends": g.resends, "max_control_thread_gap_s": round(g.max_main_gap, 3)}
         r["contact_msgs_total"] = len(self.contacts)
         r["contacts"] = self.contacts[:100]
         if self.gt is not None:
@@ -403,7 +408,7 @@ class MissionNode(Node):
         with open(self.out, "w") as fh:
             json.dump(r, fh, indent=1)
         self.get_logger().info("RESULT " + json.dumps({k: r.get(k) for k in (
-            "why", "result", "search", "target", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
+            "why", "result", "search", "target", "stream_guard", "sim_s", "wall_s", "rtf", "map_coverage", "floor_seen_frac", "landing_err_m",
             "touchdown_mps", "never", "safety_stop", "min_wall_clearance_m", "min_wall_gap_by_kind", "px4_vs_gt_max_m", "rooms",
             "contact_msgs_total")}))
 
