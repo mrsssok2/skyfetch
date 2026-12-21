@@ -175,5 +175,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-21 Part B step 10 (R13) cause FOUND (GAZEBO A/B, n=4 folds per step; `docs/results/2026-12-21_partb_arm_fold.md`): at the 4 ms step the arm joints chatter around the pose (sign flip every sample, up to 4.8 rad/s, within 0.03 rad) and never satisfy stopped_velocity_tolerance 0.05 -> 4/4 ABORTED; at 1 ms 4/4 SUCCEEDED. Fix = user's decision (arm at 1 ms only / effort PD / position gain); no incident until fixed. Step 11 (grasp) NOT started: needs a multi-thousand-line gurdy3 port -> own plan.
 
+- 2026-12-21 S4 items 1+2 (`docs/results/2026-12-21_s4_offline_and_low_obstacles.md`): OFFLINE study on 471 saved rig frames: **2x2 tiling** at conf 0.35, 1.0 m: small_box 5/26 -> 25/26, can 10/21 -> 19/21, extinguisher 12/28 -> 27/28, cone 22/29 -> 27/29; FP/frame 0.42 -> 1.12 (small classes 0.07 -> 0.23, small_box 2); 211 ms/frame; 0.8 m no help; lower threshold alone weak. Low-obstacle layer (flag `low_obstacle_layer`, default OFF; MOCK only): records floor..lidar plane, blocks > 0.55 m (cruise - gear - margin); mock chair on path: off flies over (0.000 m), on 0.598 m + NOT_FOUND. INC-2026-12-21-02 (R13) logged: arm runs only at 1 ms (user). S4b drops the red mini_extinguisher. 214 host tests.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
