@@ -181,5 +181,9 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 
 - 2026-12-21 S5a grasp dev runs (GAZEBO, hexapod + arm, 1 ms, n=5 per object per mode; `docs/results/2026-12-21_s5a_grasp.md`) — GATE: top-down grasp (gurdy3 analytic IK copy, direct joint goals, -3 N contact grip) aimed at the TRUE position: can 5/5, mini_extinguisher 5/5; aimed 2 cm off (drone error): can 1/5, extinguisher 0/5 (2 knocked). Gripper 8 cm vs can 6.6 cm leaves ~0.7 cm. Waiting for the user's decision (wrist-camera servo / wider gripper / body-camera re-locate).
 
+- 2026-12-21 user: (1) grasp = gurdy3 wrist-camera visual servo, plan first; (2) fly the detector-thread fix + find the older gap cause, report the max setpoint gap per run; (3) ignore detections in the pad / home zone, report false detections per run; (4) chair run.
+- 2026-12-21 INC-2026-12-21-04: the older setpoint gaps (<= 0.608 s) = planning in the node's single thread (all 12 gaps of S3 run 8 at EXPLORE_PLAN ticks); StreamGuard re-sends the last control cycle (<= 1.5 s, heartbeat-only while landing).
+- 2026-12-21 S4 chair run (GAZEBO, n=1, all six flags; `docs/results/2026-12-21_s4c_chair_run.md`): FOUND correct (0.024 m), pad 0.058 m, 0 contacts; chair backrest kept 0.567 m away (marked by the layer: 10 cells, h 0.92); deferred confirmation flew; **in offboard: max heartbeat gap 0.16 s, setpoint 0.28 s, 0 gaps > 0.3 s** (fixes work; control thread still stalls up to 0.601 s, bridged). 260 detections, 208 false (none of the asked class + colour).
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.

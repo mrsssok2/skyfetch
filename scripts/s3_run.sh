@@ -201,7 +201,7 @@ ncontact=$(grep -cE 'name: "skyfetch_lab_walls::(wall|lintel)_[0-9]+::' "$out/co
 {
   echo "mode=$MODE rc=$rc wall_s=$(( $(date +%s) - t0 ))"
   echo "wall_contact_lines=${ncontact:-0}"
-  echo "max_setpoint_gap: $(python3 -c "import json,sys; d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]); s=d['trajectory_setpoint']; o=d['offboard_control_mode']; print(f'trajectory_setpoint {s[\"max_gap_s\"]} s at {s[\"max_gap_at_s\"]} ({s[\"gaps_over_0.3\"]} gaps > 0.3 s), offboard_control_mode {o[\"max_gap_s\"]} s')" "$out/setpoint_gaps.json" 2>/dev/null || echo n/a)"
+  echo "max_setpoint_gap: $(python3 -c "import json,sys; d=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]); s=d['trajectory_setpoint']; o=d['offboard_control_mode']; print(f'IN OFFBOARD: trajectory_setpoint {s[\"in_offboard\"][\"max_gap_s\"]} s at {s[\"in_offboard\"][\"at_s\"]} ({s[\"in_offboard\"][\"gaps_over_0.3\"]} > 0.3 s), offboard_control_mode {o[\"in_offboard\"][\"max_gap_s\"]} s ({o[\"in_offboard\"][\"gaps_over_0.3\"]} > 0.3 s); whole log {s[\"max_gap_s\"]} s')" "$out/setpoint_gaps.json" 2>/dev/null || echo n/a)"
   echo "wsl_used_peak_mb=$(awk 'NR>1{if($2>m)m=$2}END{print m}' "$out/ram.tsv")"
   echo "wsl_avail_min_mb=$(awk 'NR>1{if(m==""||$3<m)m=$3}END{print m}' "$out/ram.tsv")"
   echo "container_peak_mib=$(awk 'NR>1 && $4!="-"{gsub("MiB","",$4); if($4+0>m)m=$4+0}END{print m}' "$out/ram.tsv")"
