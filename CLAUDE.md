@@ -188,5 +188,7 @@ Design, interfaces, the stage list and the test plan are in **docs/design.md**.
 - 2026-12-21 StreamGuard never repeats a velocity (zero-velocity hold; user, tested).
 - 2026-12-21 S5b visual servo (GAZEBO, hexapod + arm, 1 ms, wrist RGB-D, n=5 per object per mode; `docs/results/2026-12-21_s5b_visual_servo.md`) — GATE: gurdy3 visual_servo / object3d / low_obstacles (unchanged copies) with our zones + searched view poses: **can 5/5 + 5/5, mini_extinguisher 5/5 + 5/5 at 2 cm and 7 cm offsets** (S5a without servo: 1/10 at 2 cm); servo estimate <= 4.2 mm from the truth; 0-2 teleport steps; RTF 0.386. Not run: walking steps, full fetch chain, other classes.
 
+- 2026-12-21 S5c fetch chain STOPPED at the carry (`docs/results/2026-12-21_s5c_fetch_chain.md`): design.md §12.18 phase split (= held-out procedure) + S7 readiness item written. MOCK d1-d4 pass (flag `ugv_fetch_chain`, default OFF). small_box grasp zone (grasp height 3.5 cm) + view pose: GAZEBO 5/5 at 2 cm + 5/5 at 7 cm. **Carry-slip probe (GAZEBO): teleport walking cannot carry a held object** (the object lags each step by ~the step, falls out after ~2 cm, at 0.5-5 cm steps). Chain GAZEBO: d4 REFUSED (never armed) PASS; d1 drone phase FOUND 0.034 m, uav_ugv min 1.932 m, pad 0.048 m, then FAILED_DROPPED in the carry (no false claim). d2/d3 NOT RUN. Waiting for the user's carry decision.
+
 ## Host tests
 `scripts/test_local.sh`: creates `.venv` from `requirements-dev.txt` on first use, then runs pytest on `tests/`. No ROS or Docker needed.
