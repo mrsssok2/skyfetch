@@ -276,8 +276,12 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None):
     t0, w0 = node.sim, time.time()
     th = threading.Thread(target=sampler, daemon=True)
     th.start()
+    no_odom = False
     while node.sim - t0 < timeout_s and not w.done:
         rclpy.spin_once(node, timeout_sec=0.02)
+        if w.pose is None and node.sim - t0 > 5.0:
+            no_odom = True                                # bridge missing: do not wait for the timeout
+            break
     stop[0] = True
     node.destroy_timer(tmr)
     for _ in range(5):
@@ -292,7 +296,7 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None):
     T_ = rows[-1]["t"] if rows else 0.0
     net = math.dist(pts[0], (r[0], r[1])) if r else None
     sl = [x["slip"] for x in rows]
-    return {"done": bool(w.f.done), "aborted": w.aborted, "abort_t": None if w.abort_t is None else round(w.abort_t - t0, 2),
+    return {"done": bool(w.f.done), "aborted": w.aborted, "no_odometry": no_odom, "abort_t": None if w.abort_t is None else round(w.abort_t - t0, 2),
             "path_m": round(L, 3), "walked_m": round(dist, 3), "net_m": None if net is None else round(net, 3),
             "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1),
             "mean_speed": round(dist / T_, 4) if T_ else None, "rtf": round((node.sim - t0) / (time.time() - w0), 3),
