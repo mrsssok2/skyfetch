@@ -344,3 +344,23 @@ Reading rule:
   final descent).
 - Known limit, stated now: n = 1, and 3 of 12 YOLO runs were clean by themselves, so a clean A could be chance (about
   1 in 4). B gives a second, independent check of the same cause.
+
+#### 5.17 result (GAZEBO, drone phase of d3, n=1 each)
+| run | detector | search / result | touchdown (GT) | pad | slip growth | IMU gaps > 12 ms | > 20 ms | max IMU gap | WSL peak |
+|---|---|---|---|---|---|---|---|---|---|
+| A `d3_..._20261221T184400` | 350 frames, inference skipped | complete, NOT_FOUND (correct for the switch), 2.96 min flight | 0.250 m/s | 0.048 m | **27.0 ms/min** | **3.7 /min** | 1.0 /min | 36 ms | 2906 MB |
+| B `d3_..._20261221T184842` | 62 frames, low priority, median 698 ms/frame | FOUND, error 0.032 m | 0.246 m/s | 0.086 m | **75.9 ms/min** | **7.9 /min** | 1.6 /min | 28 ms | 2819 MB |
+
+- **Reading rule applied: A is NOT in the no-YOLO range (27.0 > 25 ms/min, 3.7 > 3 /min) and not >= 100 ms/min ->
+  NOT DECIDED. Inference load is NOT confirmed as the gap source. B is not in the range -> `detector_low_priority`
+  does not fix it.** The rule is not changed after the result. No incident logged; the d2/d3 rerun "with the fix" is
+  NOT RUN (it was conditional on a confirmed cause).
+- What the numbers do show (not a confirmation): with inference skipped the gap rate is far below the 9 YOLO runs
+  with gaps (136-325 ms/min) but not zero, so the camera pipeline / other load also contributes; with low priority,
+  inference became ~3x slower per frame (698 ms median) and gaps were still 7.9 /min.
+- 0 contacts, no safety stop in A and B; uav_ugv min 1.773 / 1.759 m; RTF mean 0.995 / 0.987.
+- Setpoint stream on the wall clock (new): max gap 0.156 / 0.155 s, 0 gaps > 0.2 s in both runs. On the ROS sim clock
+  the same sends show gaps up to 0.972 / 0.368 s, with 121 / 23 sends stamped with a frozen sim clock. **The node-side
+  sim-clock "gaps" (5.14: 0.44-0.51 s) are a clock artefact: the ROS sim clock freezes while the executor stalls; the
+  sends themselves were <= 0.156 s apart.** PX4's ulog (0.2 s grid): trajectory_setpoint max 0.32 / 0.328 s.
+- Detections B: 40 (16 true, 24 false, 0 of the asked class + colour, 0 in pad/home zones).
