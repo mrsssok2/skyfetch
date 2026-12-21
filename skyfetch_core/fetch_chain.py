@@ -78,14 +78,24 @@ def _route(g, blocked, start, goal):
     return pts + [tuple(goal)]                              # the exact goal (inside the goal cell)
 
 
-def standoff(g, blocked, start, est, cls, n_yaw: int = 24):
+def _route_d(g, blocked, start, goal, doors_u=None):
+    """_route, then (flag ugv_door_crossing) rebuilt through doors on their centrelines; None if a door fails."""
+    pts = _route(g, blocked, start, goal)
+    if pts is None or doors_u is None:
+        return pts
+    from skyfetch_core.ugv_doors import door_route
+    wp, _ = door_route(g, blocked, pts, doors_u)
+    return wp
+
+
+def standoff(g, blocked, start, est, cls, n_yaw: int = 24, doors_u=None):
     """Base pose (x, y, yaw) putting the ESTIMATE at the class's grasp zone, reachable on the map; shortest route."""
     z = T.zone(cls)
     best = None
     for k in range(n_yaw):
         yaw = -math.pi + 2 * math.pi * k / n_yaw
         x, y, _ = T.base_pose_for(est, z, yaw)
-        pts = _route(g, blocked, start, (x, y))
+        pts = _route_d(g, blocked, start, (x, y), doors_u)
         if pts is None:
             continue
         L = path_length(pts)
@@ -94,15 +104,19 @@ def standoff(g, blocked, start, est, cls, n_yaw: int = 24):
     return best
 
 
-def putdown_pose(g, blocked, start, aim_xy, yaw_now, n_yaw: int = 24):
+def putdown_pose(g, blocked, start, aim_xy, yaw_now, n_yaw: int = 24, doors_u=None):
     """Base pose putting the HELD object (at aim_xy in the base frame) on the home centre; the current yaw first."""
     yaws = [yaw_now] + [yaw_now + 2 * math.pi * k / n_yaw * s for k in range(1, n_yaw // 2 + 1) for s in (1, -1)]
     for yaw in yaws:
         x, y, _ = T.base_pose_for(W.HOME, aim_xy, yaw)
-        pts = _route(g, blocked, start, (x, y))
+        pts = _route_d(g, blocked, start, (x, y), doors_u)
         if pts is not None:
             return (x, y, _wrap(yaw)), pts
     return None, None
+
+
+def _pts_rec(pts):
+    return [[round(p[0], 3), round(p[1], 3)] + ([p[2]] if len(p) > 2 and p[2] else []) for p in pts]
 
 
 def _wrap(a):
@@ -128,9 +142,11 @@ def yaw_steps(y0: float, y1: float, step: float):
 class Chain:
     """One hexapod phase on a port. run(handoff) -> record (result, phases with sim + wall times, slip, routes)."""
 
-    def __init__(self, port, cfg: dict, safety_cfg: dict | None = None):
+    def __init__(self, port, cfg: dict, safety_cfg: dict | None = None, flags: dict | None = None):
+        from skyfetch_core.flags import flag
         self.p, self.cfg = port, cfg
         self.c, self.u = cfg["fetch_chain"], cfg["ugv"]
+        self.doors_u = self.u if flag("ugv_door_crossing", overrides=flags) else None
         self.rec = {"phases": [], "events": [], "slip": [], "routes": {}}
         self._ph = None
 
@@ -159,6 +175,14 @@ class Chain:
             if holding and not self._held():
                 return False
         return True
+
+    def _door_kw(self):
+        """Follower settings for the walk (flag ugv_door_crossing), None = the plain pure-pursuit walk."""
+        if self.doors_u is None:
+            return None
+        u = self.doors_u
+        return {"k_ct": u["cross_track_k"], "arrive_tol": u["door_arrive_tol_m"], "align_tol": u["door_align_tol_m"],
+                "settle_s": u["door_settle_s"], "max_s": u["door_align_max_s"]}
 
     def _turn(self, yaw_to, holding=False):
         x, y, yaw = self.p.pose()
@@ -195,11 +219,11 @@ class Chain:
         blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est)
         x0, y0, yaw0 = self.p.pose()
         self._phase("nav_out")
-        so = standoff(g, blocked, (x0, y0), est, self.cls)
+        so = standoff(g, blocked, (x0, y0), est, self.cls, doors_u=self.doors_u)
         if so is None:
             return self._finish("FAILED_NO_PATH", "no reachable standoff pose on the drone's map")
         (sx, sy, syaw), L, pts = so
-        self.rec["routes"]["out"] = {"pts": [[round(a, 3), round(b, 3)] for a, b in pts], "length_m": round(L, 3),
+        self.rec["routes"]["out"] = {"pts": _pts_rec(pts), "length_m": round(L, 3),
                                      "standoff": [round(sx, 3), round(sy, 3), round(syaw, 3)]}
         self._turn(syaw)
         self._walk(pts, syaw, self.c["step_out_m"], self.u["speed_mps"])
@@ -226,15 +250,18 @@ class Chain:
         self._phase("carry")
         x, y, yaw = self.p.pose()
         blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y))
-        pose, pts = putdown_pose(g, blocked_c, (x, y), aim, yaw)
+        pose, pts = putdown_pose(g, blocked_c, (x, y), aim, yaw, doors_u=self.doors_u)
         if pose is None:
             return self._finish("FAILED_NO_PATH_HOME", "no route home on the drone's map")
-        self.rec["routes"]["carry"] = {"pts": [[round(a, 3), round(b, 3)] for a, b in pts],
+        self.rec["routes"]["carry"] = {"pts": _pts_rec(pts),
                                        "length_m": round(path_length(pts), 3), "putdown_base": [round(v, 3) for v in pose]}
         if self.c.get("carry_mode", "teleport") == "walk":      # design.md §12.19: the carry walks for real
             if abs(_wrap(pose[2] - yaw)) > 1e-6:
                 return self._finish("FAILED_NO_PATH_HOME", "walking carry keeps the heading: no put-down pose at it")
-            self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"])
+            self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"], door=self._door_kw())
+            if self.rec["walk"].get("aborted") and "not aligned" in (self.rec["walk"].get("abort_why") or ""):
+                self._ev("door_not_aligned", self.rec["walk"]["abort_why"])
+                return self._finish("FAILED_DOOR_NOT_ALIGNED", self.rec["walk"]["abort_why"])
             if not self.rec["walk"].get("done"):
                 self._ev("walk_incomplete", str({k: v for k, v in self.rec["walk"].items() if k != "rows"}))
         else:

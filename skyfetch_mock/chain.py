@@ -43,7 +43,7 @@ class MockPort:
     """Kinematic hexapod + arm: teleport poses, the held object follows the gripper, servo = exact re-location."""
 
     def __init__(self, objects: list[dict], cls: str, color, xy=W.HOME, yaw=0.0, drop_after_steps=None,
-                 fingers_lie=False, knock_on_release=0.0, blind_wrist=False, confirm_tol=0.04):
+                 fingers_lie=False, knock_on_release=0.0, blind_wrist=False, confirm_tol=0.04, door_kick_m=0.0):
         self.objects, self.cls, self.color = objects, cls, color
         self.x, self.y, self.yaw, self.t = xy[0], xy[1], yaw, 0.0
         self.a, _ = T.load()
@@ -53,6 +53,7 @@ class MockPort:
         self.picked, self.teleports, self.min_obj_gap = [], 0, math.inf
         self.fingers_lie, self.knock, self.blind, self.confirm_tol = fingers_lie, knock_on_release, blind_wrist, confirm_tol
         self.dropped = False
+        self.door_kick = door_kick_m                       # sideways settle each time the robot stands (test)
 
     def now(self):
         return self.t
@@ -124,9 +125,30 @@ class MockPort:
                 return {"ok": True, "xy": list(z), "steps": n, "code": "converged"}
         return {"ok": False, "code": "not_seen", "steps": 0, "xy": None}
 
-    def walk(self, pts, yaw, speed):
-        """Kinematic carry walk (0.02 m per 0.25 s); the held object follows unless a drop is injected."""
+    def walk(self, pts, yaw, speed, door=None):
+        """Kinematic carry walk (0.02 m per 0.25 s); the held object follows unless a drop is injected.
+        door (flag ugv_door_crossing): the Follower drives a kinematic robot at 20 Hz (door stops, alignment)."""
         n0 = self.teleports
+        if door is not None:
+            from skyfetch_core.walk_follow import Follower
+            d = dict(door)
+            f = Follower(pts, speed, yaw, speed_max=0.08, k_ct=d.pop("k_ct"), door=d)
+            dt, t0, last = 0.05, self.t, (self.x, self.y)
+            while not f.done and self.t - t0 < 3000:
+                vx, vy, _ = f.cmd(self.x, self.y, self.yaw, self.t)
+                c, s_ = math.cos(self.yaw), math.sin(self.yaw)
+                x, y = self.x + (c * vx - s_ * vy) * dt, self.y + (s_ * vx + c * vy) * dt
+                if vx == 0 and vy == 0 and self.door_kick:
+                    y += self.door_kick * dt
+                self.t += dt
+                if math.dist((x, y), last) >= 0.02 or f.done:
+                    t_keep = self.t
+                    self.teleport(x, y, self.yaw)
+                    self.t, last = t_keep, (x, y)
+                else:
+                    self.x, self.y = x, y
+            return {"done": f.done and not f.aborted, "aborted": f.aborted, "abort_why": f.abort_why,
+                    "doors": f.doors, "steps": self.teleports - n0}
         for x, y in FC.steps(pts, 0.02):
             self.teleport(x, y, yaw)
             self.t += 0.02 / speed
@@ -164,7 +186,7 @@ def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, dr
     h = FC.make_handoff(drone, sc["ask"])
     kw = dict({"drop_after_steps": drop_after_steps}, **(port_kw or {}))
     port = MockPort(sim.objects, sc["ask"]["class"], sc["ask"].get("color"), **kw)
-    rec = FC.Chain(port, sim.cfg).run(h)
+    rec = FC.Chain(port, sim.cfg, flags=ov).run(h)
     reported = FETCHED if rec["result"] == "DELIVERED" else rec["result"]
     tgt = (sim.objects[0]["x"], sim.objects[0]["y"]) if sc.get("target") else None
     moved = max([math.hypot(o["x"] - s[0], o["y"] - s[1]) for o, s in zip(sim.objects, sim.start_xy)] or [0.0])

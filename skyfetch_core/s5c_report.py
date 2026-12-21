@@ -20,6 +20,47 @@ ON_FLOOR_DZ_M = 0.02          # the object's centre within 2 cm of its rest heig
 UPRIGHT_TILT_RAD = 0.3
 
 
+FOOT_R = 0.34              # hexapod footprint circle (skyfetch_core.grasp_topdown.FOOT_R)
+CROSS_NEAR_M = 0.8         # a sample this close to a door centre belongs to that door's crossing
+WALL_BAND_M = 0.25         # ... and within this of the wall line it is inside the door (off-centre measured there)
+
+
+def door_crossings(samples) -> list[dict]:
+    """Per door crossing (consecutive (x, y) samples near one door): min footprint-to-wall gap (ground truth,
+    W.dist_to_walls - FOOT_R) and the max offset from the door centre inside the wall band. Report only."""
+    out, cur = [], None
+    for x, y, *_ in samples:
+        near = None
+        for name in W.DOORS:
+            cx, cy = W.door_centre(name)
+            if math.hypot(x - cx, y - cy) <= CROSS_NEAR_M:
+                near = name
+        if near is None or (cur is not None and cur["door"] != near):
+            if cur is not None:
+                out.append(cur)
+            cur = None
+        if near is None:
+            continue
+        if cur is None:
+            cur = {"door": near, "n": 0, "min_gap_m": None, "max_off_centre_m": 0.0, "_in": False}
+        axis = W.DOORS[near][0]
+        cx, cy = W.door_centre(near)
+        g = W.dist_to_walls(x, y) - FOOT_R
+        cur["n"] += 1
+        cur["min_gap_m"] = round(g, 4) if cur["min_gap_m"] is None else min(cur["min_gap_m"], round(g, 4))
+        across, along = (x - cx, y - cy) if axis == "x" else (y - cy, x - cx)
+        if abs(across) <= WALL_BAND_M:
+            cur["_in"] = True
+            cur["max_off_centre_m"] = max(cur["max_off_centre_m"], round(abs(along), 4))
+    if cur is not None:
+        out.append(cur)
+    res = []
+    for c in out:
+        c["crossed"] = c.pop("_in")
+        res.append(c)
+    return res
+
+
 def _summary(path):
     out = {}
     if os.path.exists(path):
@@ -105,6 +146,7 @@ def report(run: str) -> dict:
             "own_estimate_xy": chain.get("own_estimate_xy"),
             "target_final": tf, "others_moved_m": h.get("others_moved_m"),
             "min_wall_clearance_truth_m": h.get("min_wall_clearance_truth_m"), "teleports": h.get("teleports"),
+            "door_crossings": h.get("door_crossings"),
             "events": chain.get("events"), "ram": _summary(os.path.join(hd, "summary.txt"))},
         "sim_total_s": round(sim_total, 1), "objects_moved_max_m": round(moved, 3),
     }

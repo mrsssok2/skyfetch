@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S5c full fetch chain, phase split (design.md §12.18; flag ugv_fetch_chain forced on for the run):
+# S5c full fetch chain, phase split (design.md §12.18; flags ugv_fetch_chain + ugv_door_crossing forced on for the run):
 #   1. drone phase  = scripts/s3_run.sh explore at 4 ms with the six S4 flags + UGV_HOME (hexapod stand-in at home)
 #   2. hexapod phase = scripts/s5c_hexapod.sh at 1 ms, only if the drone reported FOUND and no safety stop
 #   3. report        = python -m skyfetch_core.s5c_report (scored from Gazebo ground truth, brief §6)
@@ -49,7 +49,7 @@ rc2=0
 if [ "$go" = go ]; then
   t1=$(date +%s)
   set +e
-  scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
+  UGV_DOOR_CROSSING=true scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   set -e
   echo "hexapod phase rc=$rc2 wall_s=$(( $(date +%s) - t1 ))"; tail -8 "$out/hexapod.log" | cut -c1-1500

@@ -68,6 +68,16 @@ ugv:
   align_tol_m: 0.3             # object must be within this of the reported pose for the wrist camera to find it
   max_align_tries: 3
   max_grasp_tries: 3
+  # door crossing (flag ugv_door_crossing; user 2026-12-21 after the d2 near-miss; door clearances unchanged)
+  cross_track_k: 8.0           # 1/m: walk direction = route direction + this * offset back onto the line (P law: a 0.01 m/s sideways creep leaves 0.016 m; time constant 1/(0.08*8) = 1.6 s >> policy lag)
+  door_narrow_m: 1.4           # a free gap narrower than this along the route is a door (as the drone)
+  door_approach_m: 0.6         # approach / exit point this far before / past the door centre on its normal
+  door_approach_min_m: 0.45    # ... shortened to this, no less
+  door_cross_clear_m: 0.38     # approach -> centre line: known free, no wall cell within this (footprint 0.34 + 0.04)
+  door_arrive_tol_m: 0.02      # stop at the approach point within this
+  door_settle_s: 1.0           # stand this long, then measure the offset from the door line (own odometry)
+  door_align_tol_m: 0.04       # cross only if the offset is <= this (as the drone)
+  door_align_max_s: 30.0       # not aligned within this (sim) -> the walk stops: never cross unaligned
 fetch_chain:                   # S5c (flag ugv_fetch_chain, design.md §12.18)
   step_out_m: 0.05             # teleport step, gripper empty (paced at ugv.speed_mps)
   step_carry_m: 0.01           # teleport step while holding (paced at ugv.carry_speed_mps); set by the carry-slip probe

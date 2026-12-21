@@ -11,8 +11,11 @@ CARRY_MAX_MPS = 0.08          # safety.yaml payload.ugv_carry_max_mps (unchanged
 
 
 class CarryWalker:
-    def __init__(self, pts, speed: float, yaw_hold: float, period_s: float = 0.05, pose_max_age_s: float = 0.3):
-        self.f = Follower(pts, speed, yaw_hold, speed_max=CARRY_MAX_MPS)
+    def __init__(self, pts, speed: float, yaw_hold: float, period_s: float = 0.05, pose_max_age_s: float = 0.3,
+                 door: dict | None = None):
+        d = dict(door or {})
+        k_ct = d.pop("k_ct", 0.0)
+        self.f = Follower(pts, speed, yaw_hold, speed_max=CARRY_MAX_MPS, k_ct=k_ct, door=d or None)
         self.period_s, self.pose_max_age_s = period_s, pose_max_age_s
         self.pose, self.pose_t = None, None
         self.stale_ticks, self.ticks = 0, 0
@@ -38,5 +41,5 @@ class CarryWalker:
             self.stale_ticks += 1
             self.last_cmd = (0.0, 0.0, 0.0)
         else:
-            self.last_cmd = self.f.cmd(*self.pose)
+            self.last_cmd = self.f.cmd(*self.pose, now)
         return self.last_cmd

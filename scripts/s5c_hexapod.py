@@ -78,9 +78,9 @@ class GazeboPort:
         xy = None if r.obs is None or r.obs.xy is None else [float(v) for v in r.obs.xy]
         return {"ok": bool(r.ok), "code": r.code, "steps": r.steps, "xy": xy}
 
-    def walk(self, pts, yaw, speed):                        # design.md §12.19: real walking (gurdy2 policy)
+    def walk(self, pts, yaw, speed, door=None):             # design.md §12.19: real walking (gurdy2 policy)
         cls = self.target.split("_", 1)[1].rsplit("_", 1)[0]         # obj_<class>_<colour>
-        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls)
+        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls, door=door)
         self.walk_rows = r.pop("rows")
         rp = model_pose("gurdy")
         if rp:
@@ -138,7 +138,8 @@ def main():
     w0, s0 = time.time(), node.sim
     rp = model_pose("gurdy")                               # S5c probe: teleport at the MEASURED standing height
     port = GazeboPort(node, rp[2] if rp else base_z, tname, out)  # (nominal 0.115 lifted the body 7.5 mm every step)
-    rec = FC.Chain(port, cfg).run(h)
+    door_on = os.environ.get("UGV_DOOR_CROSSING", "false").lower() == "true"
+    rec = FC.Chain(port, cfg, flags={"ugv_door_crossing": door_on}).run(h)
     wall, sim = time.time() - w0, node.sim - s0
     node.spin_for(2.0)
     end = {n: model_pose(n) for n in names}
@@ -157,6 +158,10 @@ def main():
     res["max_slip_m"] = max(rec["slip"]) if rec["slip"] else None
     res["fingers_end"] = port.fingers()
     res["walk_rows"] = port.walk_rows
+    from skyfetch_core.s5c_report import door_crossings          # ground truth, report only
+    res["door_crossings"] = {"door_mode": door_on,
+                             "teleport": door_crossings([p[:2] for p in port.poses]),
+                             "walk": door_crossings([(r_["x"], r_["y"]) for r_ in (port.walk_rows or [])])}
     json.dump(res, open(os.path.join(out, "hexapod.json"), "w"), indent=1, default=str)
     print("RESULT " + json.dumps({k: res.get(k) for k in ("hexapod_sim_s", "hexapod_wall_s", "rtf", "target_final",
                                                           "others_moved_m", "max_slip_m", "min_wall_clearance_truth_m")}
