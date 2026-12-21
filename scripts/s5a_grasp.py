@@ -262,7 +262,9 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
 
     def sampler():
         while not stop[0]:
+            ta = node.sim
             r, o = model_pose("gurdy"), model_pose(name)
+            pair_dt = node.sim - ta                   # sim time spent on the two queries (unsynchronised poses)
             if r is None or o is None:
                 continue
             b = T.world_to_base((r[0], r[1], r[5]), (o[0], o[1]))
@@ -274,7 +276,7 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
                          "roll": round(r[3], 4), "pitch": round(r[4], 4), "z": round(r[2], 4),
                          "slip": round(math.dist(ob, o0[0]), 4), "dz": round(ob[2] - o0[0][2], 4),
                          "tilt_bx": round(tx, 4), "tilt_by": round(ty, 4),
-                         "obj_tilt": round(max(abs(o[3]), abs(o[4])), 4)})
+                         "obj_tilt": round(max(abs(o[3]), abs(o[4])), 4), "pair_dt": round(pair_dt, 3)})
     t0, w0 = node.sim, time.time()
     th = threading.Thread(target=sampler, daemon=True)
     th.start()
@@ -297,7 +299,8 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
     dist = sum(math.dist((a["x"], a["y"]), (b["x"], b["y"])) for a, b in zip(rows, rows[1:]))
     T_ = rows[-1]["t"] if rows else 0.0
     net = math.dist(pts[0][:2], (r[0], r[1])) if r else None
-    sl = [x["slip"] for x in rows]
+    PAIR_MAX = 0.25                                    # robot + object poses farther apart in sim time: not a slip sample
+    sl = [x["slip"] for x in rows if x.get("pair_dt", 0.0) <= PAIR_MAX]
     return {"done": bool(w.f.done and not w.f.aborted and not w.aborted), "aborted": bool(w.aborted or w.f.aborted),
             "abort_why": "fingers closed" if w.aborted else w.f.abort_why, "doors": w.f.doors, "no_odometry": no_odom, "abort_t": None if w.abort_t is None else round(w.abort_t - t0, 2),
             "path_m": round(L, 3), "walked_m": round(dist, 3), "net_m": None if net is None else round(net, 3),
@@ -306,6 +309,8 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
             "cmd_period_max_s": round(max(gaps), 3) if gaps else None, "cmd_ticks": w.ticks, "stale_ticks": w.stale_ticks,
             "end_err_m": None if r is None else round(math.hypot(r[0] - pts[-1][0], r[1] - pts[-1][1]), 4),
             "max_slip": max(sl) if sl else None, "final_slip": sl[-1] if sl else None,
+            "slip_rows_dropped": sum(1 for x in rows if x.get("pair_dt", 0.0) > PAIR_MAX),
+            "max_pair_dt": max([x.get("pair_dt", 0.0) for x in rows] or [0.0]),
             "max_dz_drop": round(-min([x["dz"] for x in rows] or [0.0]), 4),
             "max_tilt_bx": max([abs(x["tilt_bx"]) for x in rows] or [0.0]),
             "max_tilt_by": max([abs(x["tilt_by"]) for x in rows] or [0.0]),

@@ -209,3 +209,20 @@ is seen within 4 cm of where it was put AND inside the home zone by the robot's 
   container 598 MiB, 1003 s wall; host: CPU busy max 63.6 %, load max 8.26, no VM pause, only our container.
 - So the drone estimate must stay within ~7 cm for a reliable fetch; at 10-15 cm (the d2 heading-lag case, 0.149 m)
   the chain would most likely fail safe (FAILED_SERVO), not mis-grasp. n=5 per cell.
+
+### 5.12 d3 small_box + yellow can distractor (`results/s5c/d3_small_box_can_distractor_20261221T164738`) — PASS: FETCHED (GAZEBO, n=1)
+- Drone phase: FOUND 0.042 m; pad 0.103 m; touchdown 0.252 m/s (watch item); uav_ugv min 1.995 m airborne;
+  0 contacts; no safety stop / never-event; in offboard heartbeat max 0.152 s, setpoint 0.252 s (0 > 0.3; 0.2 s log
+  resolution); 40 false detections, 0 of the asked class + colour; RTF 0.998; 48.1 s drone mission; WSL 2869 MB.
+- Hexapod: nav out 60.5 s (A-B teleport, scan-measured), servo ALIGNED 1 step, grasp OK; carry walk 4.77 m in 60.3 s
+  (0.081 m/s mean of the sampled path; command 0.08), door stop 2 checks, aligned at 0.023 m; object tilt <= 0.078 rad;
+  held check OK; put-down look 0.006 m; **ground truth upright, 0.013 m from home; distractor can moved 0.000 m**.
+  Hexapod RTF 0.385, WSL 2848 MB, container 720 MiB.
+- Door crossings (ground truth): A-B teleport gap 0.158 m / 0.002 m off centre; walking 0.168 m / 0.003 m off centre.
+  Live-scan centre vs true: 0.0016 m, 0.0064 m (map 0.001 m).
+- Host (both phases): CPU busy max 68.6 / 71.9 %, load max 4.0 / 6.6, RAM available min 5072 MB, swap 0, GPU max
+  39 / 66 %, row gaps <= 5.7 s, only our container, lock ours.
+- **Walk slip max 0.30 m (d2: 0.154 m) is a single sample after a 3.6-4.1 s sampler pause**, neighbours 0.03 / 0.04 m;
+  hypothesis (not confirmed: per-query times were not logged): the robot and object poses come from two separate
+  `gz model -p` calls, one slow, while the robot walks (0.08 m/s x 4 s ~ 0.3 m). Now each sample records the sim time
+  spent on the pair (`pair_dt`); samples > 0.25 s are dropped from max_slip and counted (report only).
