@@ -190,6 +190,9 @@ else
   if [ "${SLAM_MAPPING_ONLY:-false}" = true ] && [ "$(grep -c 'Boolean value is: False' "$out/slam_mode.txt")" != 2 ]; then
     echo "slam_mapping_only requested but slam_toolbox does not report both off: not flying"; exit 7
   fi
+  # proof of the CPU split (flag sim_cpu_pinning): every process's allowed CPUs, 40 s into the run
+  dxd "sleep 40; for p in \$(pgrep -f 'gz sim|bin/px4|MicroXRCEAgent|ev_bridge|mission_node|slam_toolbox'); do \
+       echo \"\$(taskset -cp \$p 2>/dev/null) \$(tr '\\0' ' ' < /proc/\$p/cmdline | cut -c1-60)\"; done > $cin/affinity.txt 2>&1"
   dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 $PIN_NODE ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
      -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false} -p door_passage_edges:=${DOOR_EDGES:-false} \
      -p yolo_detector:=${YOLO:-false} -p low_obstacle_layer:=${LOW_OBST:-false} \
