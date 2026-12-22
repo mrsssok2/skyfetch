@@ -318,6 +318,8 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
         vx, vy, wz = w.tick(node.sim)
         if fine is not None:
             fine["cmd"].append([round(node.sim, 4), round(vx, 4), round(vy, 4), round(wz, 4)])
+            fine.setdefault("fingers", []).append([round(node.sim, 4)] + [None if node.js.get(j) is None else
+                                                                          round(node.js.get(j), 5) for j in FINGERS])
         m = Twist()
         m.linear.x, m.linear.y, m.angular.z = float(vx), float(vy), float(wz)
         node.cmd_vel.publish(m)

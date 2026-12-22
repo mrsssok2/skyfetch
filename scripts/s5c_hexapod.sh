@@ -102,7 +102,7 @@ PYO
   fi
 fi
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} UGV_UNKNOWN_BLOCKED=${UGV_UNKNOWN_BLOCKED:-false} UGV_LIDAR_GUARD=${UGV_LIDAR_GUARD:-false} PEOPLE_INPUT=${PEOPLE_INPUT:-false} CARRY_SMOOTH=${CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${HELD_FINGERS_FIRST:-false} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} UGV_UNKNOWN_BLOCKED=${UGV_UNKNOWN_BLOCKED:-false} UGV_LIDAR_GUARD=${UGV_LIDAR_GUARD:-false} PEOPLE_INPUT=${PEOPLE_INPUT:-false} CARRY_SMOOTH=${CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${HELD_FINGERS_FIRST:-false} WALK_FINE=${WALK_FINE:-0} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e

@@ -126,7 +126,8 @@ class GazeboPort:
 
     def walk(self, pts, yaw, speed, door=None, guard=None):  # design.md §12.19: real walking (gurdy2 policy)
         cls = self.target.split("_", 1)[1].rsplit("_", 1)[0]         # obj_<class>_<colour>
-        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls, door=door, guard=guard)
+        fine = os.path.join(self.out, "carry_walk_fine.json") if os.environ.get("WALK_FINE") == "1" else None
+        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls, door=door, guard=guard, fine_out=fine)
         self.walk_rows = r.pop("rows")
         rp = model_pose("gurdy")
         if rp:
