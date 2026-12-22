@@ -45,6 +45,11 @@ scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!   # host log (user 2026-1
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null \
     | awk -v t="$(date +%s)" '{print t", "$0}' >> "$out/gpu.csv"; sleep 5; done ) & gpus=$!
 
+# flag sim_cpu_pinning (user 2026-12-22, R15): flight side (gz, PX4, agent, ev_bridge, clock/odom bridge) on SIM_CPUS,
+# companion side (mission_node + detector, SLAM, camera/scan/pose bridges, people_gt) on NODE_CPUS, disjoint
+SIM_CPUS=${SIM_CPUS:-0-5}; NODE_CPUS=${NODE_CPUS:-6-11}
+PIN_SIM=""; PIN_NODE=""
+if [ "${SIM_CPU_PINNING:-false}" = true ]; then PIN_SIM="taskset -c $SIM_CPUS"; PIN_NODE="taskset -c $NODE_CPUS"; fi
 dx() { docker exec "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
 dxd() { docker exec -d "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
 WS="cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash"
@@ -52,7 +57,7 @@ WS="cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash"
 dx "cd /home/ubuntu/skyfetch/ros2_ws && colcon build --packages-select skyfetch_uav skyfetch_bringup > $cin/colcon.log 2>&1" \
   || { echo "colcon failed"; tail -20 "$out/colcon.log"; exit 4; }
 t0=$(date +%s)
-dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --headless-rendering \
+dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && $PIN_SIM gz sim -s -r --headless-rendering \
      /home/ubuntu/skyfetch/sim/worlds/skyfetch_lab.sdf > $cin/gz.log 2>&1"
 for i in $(seq 60); do dx "gz topic -l 2>/dev/null | grep -q /world/$WORLD/clock" && break; sleep 1; done
 echo "gz up after $(( $(date +%s) - t0 )) s"
@@ -112,20 +117,20 @@ if [ "${UGV_HOME:-false}" = true ]; then
       >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn hexapod_proxy failed"; exit 8; }
   TARGET_ARGS="${TARGET_ARGS:-} -p ugv_at_home:=true"
 fi
-dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
+dxd "$PIN_SIM ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \
      /skyfetch_lab/wall_contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
-dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
+dxd "$WS && $PIN_SIM ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
 EXPECT_PEOPLE=$(grep -c '^mannequin' "$out/objects.tsv" 2>/dev/null) || EXPECT_PEOPLE=0   # spawned people: the node waits for them
 # people (flag people_input, user 2026-12-22): every model pose -> people_gt -> /skyfetch/people (ground truth)
-dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V /model/mannequin/pose_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V > $cin/bridge_pose.log 2>&1"
-dxd "$WS && ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
+dxd "$PIN_NODE ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V /model/mannequin/pose_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V > $cin/bridge_pose.log 2>&1"
+dxd "$WS && $PIN_NODE ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
 dxd "gz topic -e -t /skyfetch_lab/wall_contacts > $cin/contacts.txt 2>&1"
 dxd "mkdir -p /opt/px4/build/px4_sitl_default/rootfs && cd /opt/px4/build/px4_sitl_default/rootfs && \
      PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=$WORLD PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_NAME=$UAV PX4_UXRCE_DDS_NS=uav \
-     HEADLESS=1 $PARAMS ../bin/px4 -d > $cin/px4.log 2>&1"
-dxd "MicroXRCEAgent udp4 -p 8888 > $cin/agent.log 2>&1"
+     HEADLESS=1 $PARAMS $PIN_SIM ../bin/px4 -d > $cin/px4.log 2>&1"
+dxd "$PIN_SIM MicroXRCEAgent udp4 -p 8888 > $cin/agent.log 2>&1"
 for i in $(seq 120); do grep -q 'Startup script returned successfully' "$out/px4.log" 2>/dev/null && break; sleep 1; done
 [ "$(stat -c %s "$out/px4.log")" -lt 5000000 ] || { echo "px4.log too big"; exit 5; }
 # PX4_PARAM_* is applied BEFORE the airframe; a value equal to the compiled default is not marked as user-set, so the
@@ -152,14 +157,14 @@ if [ "$MODE" = doorway ]; then
 else
   CAM_TOPICS=""
   [ $CAM = true ] && CAM_TOPICS="/uav/camera/image@sensor_msgs/msg/Image[gz.msgs.Image /uav/camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image"
-  dxd "ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan $CAM_TOPICS > $cin/bridge_scan.log 2>&1"
+  dxd "$PIN_NODE ros2 run ros_gz_bridge parameter_bridge /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan $CAM_TOPICS > $cin/bridge_scan.log 2>&1"
   # flag slam_mapping_only (INC-2026-12-20-12): overlay = no scan matching, no loop closure (pose from EV = simulator)
   SLAM_OVERLAY=""
   if [ "${SLAM_MAPPING_ONLY:-false}" = true ]; then
     SLAM_OVERLAY="--params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_mapping_only.yaml"
   fi
   echo "slam_mapping_only=${SLAM_MAPPING_ONLY:-false}" > "$out/slam_mode.txt"
-  dxd "ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
+  dxd "$PIN_NODE ros2 run slam_toolbox async_slam_toolbox_node --ros-args \
        --params-file /home/ubuntu/skyfetch/ros2_ws/src/skyfetch_bringup/config/uav_slam_toolbox.yaml $SLAM_OVERLAY \
        -p use_sim_time:=true -p debug_logging:=${SLAM_DEBUG:-false} -r /map:=/uav/map -r /map_metadata:=/uav/map_metadata > $cin/slam.log 2>&1"
   # slam_toolbox (Jazzy) is a lifecycle node: started with `ros2 run` it stays unconfigured and never maps
@@ -185,7 +190,7 @@ else
   if [ "${SLAM_MAPPING_ONLY:-false}" = true ] && [ "$(grep -c 'Boolean value is: False' "$out/slam_mode.txt")" != 2 ]; then
     echo "slam_mapping_only requested but slam_toolbox does not report both off: not flying"; exit 7
   fi
-  dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
+  dx "$WS && cd /home/ubuntu/skyfetch && timeout 3500 $PIN_NODE ros2 run skyfetch_uav mission_node --ros-args -p out:=$cin/explore.json \
      -p door_align_crossing:=${DOOR_ALIGN:-false} -p surface_clearance_planning:=${SURFACE_CLEAR:-false} -p door_passage_edges:=${DOOR_EDGES:-false} \
      -p yolo_detector:=${YOLO:-false} -p low_obstacle_layer:=${LOW_OBST:-false} \
      -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} \

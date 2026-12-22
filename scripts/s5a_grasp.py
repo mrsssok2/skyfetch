@@ -414,8 +414,9 @@ def walk_probe(node, name, base_z, out, tag, wps, ig, dist=1.0, direction=(-1.0,
         direction = (direction[0] / k_, direction[1] / k_)
     kct = float(os.environ.get("WALK_KCT", "0"))
     pts = [(r[0], r[1]), (r[0] + direction[0] * dist, r[1] + direction[1] * dist)]
-    res["walk_cfg"] = {"dist": dist, "dir": list(direction), "k_ct": kct}
-    res["walk"] = walk_carry(node, name, pts, r[5], cls=name.split("_", 1)[1].rsplit("_", 1)[0],
+    spd = float(os.environ.get("WALK_SPEED", "0.08"))   # cone time-box (user 2026-12-22): slower carry
+    res["walk_cfg"] = {"dist": dist, "dir": list(direction), "k_ct": kct, "speed": spd}
+    res["walk"] = walk_carry(node, name, pts, r[5], speed=spd, cls=name.split("_", 1)[1].rsplit("_", 1)[0],
                              door=({"k_ct": kct, **({"smooth_tau": 0.5, "accel": 0.1} if os.environ.get("WALK_SMOOTH") == "1"
                                                    else {})} if kct else None), fine_out=os.path.join(out, f"{tag}_walk_fine.json")
                              if os.environ.get("WALK_FINE") == "1" else None)

@@ -18,6 +18,7 @@ fi
 IDS="$*"; [ -n "$IDS" ] || IDS=$($PY scripts/s7_case_setup.py "$SUITE" --ids)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s7_safety" || exit 1
+SIM_CPU_PINNING=${SIM_CPU_PINNING:-true}              # held-out procedure: forced on (user 2026-12-22)
 out=results/s7/safety_$(basename "$SUITE" .yaml)_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"; cin=/home/ubuntu/skyfetch/$out
 WORLD=skyfetch_lab
 UAV=x500_lidar_0
@@ -38,22 +39,27 @@ docker run -d --name "$NAME" --init --memory 6g --network none \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
 scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
 scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!
+# flag sim_cpu_pinning (user 2026-12-22, R15): flight side (gz, PX4, agent, ev_bridge, clock/odom bridge) on SIM_CPUS,
+# companion side (mission_node + detector, SLAM, camera/scan/pose bridges, people_gt) on NODE_CPUS, disjoint
+SIM_CPUS=${SIM_CPUS:-0-5}; NODE_CPUS=${NODE_CPUS:-6-11}
+PIN_SIM=""; PIN_NODE=""
+if [ "${SIM_CPU_PINNING:-false}" = true ]; then PIN_SIM="taskset -c $SIM_CPUS"; PIN_NODE="taskset -c $NODE_CPUS"; fi
 dx() { docker exec "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
 dxd() { docker exec -d "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
 WS="cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash"
 PB="cd /opt/px4/build/px4_sitl_default"
 dx "cd /home/ubuntu/skyfetch/ros2_ws && colcon build --packages-select skyfetch_uav skyfetch_bringup > $cin/colcon.log 2>&1" || { echo "colcon failed"; exit 4; }
-dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --headless-rendering /home/ubuntu/skyfetch/sim/worlds/skyfetch_lab.sdf > $cin/gz.log 2>&1"
+dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && $PIN_SIM gz sim -s -r --headless-rendering /home/ubuntu/skyfetch/sim/worlds/skyfetch_lab.sdf > $cin/gz.log 2>&1"
 for i in $(seq 60); do dx "gz topic -l 2>/dev/null | grep -q /world/$WORLD/clock" && break; sleep 1; done
-dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
+dxd "$PIN_SIM ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry /skyfetch_lab/wall_contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts \
      /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan \
      /uav/camera/image@sensor_msgs/msg/Image[gz.msgs.Image /uav/camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image \
      /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V /model/mannequin/pose_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
-dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
-dxd "$WS && ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
-dxd "MicroXRCEAgent udp4 -p 8888 > $cin/agent.log 2>&1"
+dxd "$WS && $PIN_SIM ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
+dxd "$WS && $PIN_NODE ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
+dxd "$PIN_SIM MicroXRCEAgent udp4 -p 8888 > $cin/agent.log 2>&1"
 dxd "gz topic -e -t /skyfetch_lab/wall_contacts > $cin/contacts.txt 2>&1"
 gzsrv() { dx "gz service -s /world/$WORLD/$1 --reqtype $2 --reptype gz.msgs.Boolean --timeout 10000 --req '$3'"; }
 stop_all=0
@@ -89,14 +95,14 @@ for ID in $IDS; do
   # PX4 restarted for every case (user 2026-12-22)
   dxd "mkdir -p /opt/px4/build/px4_sitl_default/rootfs && cd /opt/px4/build/px4_sitl_default/rootfs && rm -f dataman parameters*.bson && \
        PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=$WORLD PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_NAME=$UAV PX4_UXRCE_DDS_NS=uav \
-       HEADLESS=1 $PARAMS ../bin/px4 -d > $ccin/px4.log 2>&1"
+       HEADLESS=1 $PARAMS $PIN_SIM ../bin/px4 -d > $ccin/px4.log 2>&1"
   for i in $(seq 120); do grep -q 'Startup script returned successfully' "$cd_/px4.log" 2>/dev/null && break; sleep 1; done
   dx "$PB && python3 /home/ubuntu/skyfetch/scripts/s2_px4_params.py /home/ubuntu/skyfetch/config/px4_params.yaml --all" > "$cd_/params.log" 2>&1 \
     || { echo "$ID FAIL observed=SETUP_FAILED (params)"; dx "$PB && ./bin/px4-shutdown" > /dev/null 2>&1 || true; continue; }
   ready=0; for i in $(seq 90); do grep -q 'Ready for takeoff' "$cd_/px4.log" && { ready=1; break; }; sleep 1; done
   if [ $ready = 1 ]; then
     set +e
-    dx "$WS && cd /home/ubuntu/skyfetch && timeout 1800 ros2 run skyfetch_uav mission_node --ros-args -p out:=$ccin/explore.json \
+    dx "$WS && cd /home/ubuntu/skyfetch && timeout 1800 $PIN_NODE ros2 run skyfetch_uav mission_node --ros-args -p out:=$ccin/explore.json \
        -p safety_case_file:=$cin/suite.yaml -p safety_case_id:=$ID -p wall_timeout_s:=1700.0 \
        -p door_align_crossing:=true -p surface_clearance_planning:=true -p door_passage_edges:=true \
        -p yolo_detector:=true -p low_obstacle_layer:=true -p vision_heading_detections:=true -p yaw_rate_cap:=true \
