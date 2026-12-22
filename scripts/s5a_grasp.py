@@ -259,14 +259,14 @@ def _tilt_axes(obj_rpy, robot_yaw):
     return math.atan2(-zb[1], zb[2]), math.atan2(zb[0], zb[2])
 
 
-def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, door=None):
+def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, door=None, guard=None):
     """S5c carry walk with the gurdy2 policy (design.md §12.19). Fix of INC-2026-12-21-07: the pose comes from the
     ground-truth odometry topic and /cmd_vel is re-published on a 20 Hz sim-time timer (skyfetch_core.carry_walker);
     INC-2026-12-21-09: the walk stops as soon as the fingers close. The held object's pose (ground truth, report only)
     is sampled in a background thread: slip, dz and tilt about base x / base y."""
     from nav_msgs.msg import Odometry
     from skyfetch_core.carry_walker import CarryWalker
-    w = CarryWalker(pts, speed, yaw_hold, door=door)      # door: flag ugv_door_crossing (cross-track + door stops)
+    w = CarryWalker(pts, speed, yaw_hold, door=door, guard=guard)   # door: flag ugv_door_crossing; guard: ugv_lidar_stop_guard
     L = sum(math.dist(a[:2], b[:2]) for a, b in zip(pts, pts[1:]))
     min_mps = yaml.safe_load(open("/home/ubuntu/skyfetch/config/mission.yaml"))["fetch_chain"]["carry_walk_min_mps"]
     timeout_s = timeout_s or L / min_mps + 60.0
@@ -276,6 +276,15 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         w.on_pose(node.sim, m.pose.pose.position.x, m.pose.pose.position.y, yaw)
     sub = node.create_subscription(Odometry, "/odom/ground_truth", on_odom, 20)
+    sub_scan = None
+    if guard is not None:                                  # own 2D lidar for the stop guard
+        from sensor_msgs.msg import LaserScan
+
+        def on_scan(s):
+            ang = [s.angle_min + k * s.angle_increment for k in range(len(s.ranges))]
+            rng = [r if (math.isfinite(r) and s.range_min <= r <= s.range_max) else math.inf for r in s.ranges]
+            w.on_scan(node.sim, ang, rng)
+        sub_scan = node.create_subscription(LaserScan, "/scan", on_scan, 5)
     sent = []
 
     def on_timer():
@@ -322,6 +331,8 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
         node.cmd_vel.publish(Twist())
         node.spin_for(0.1)
     node.destroy_subscription(sub)
+    if sub_scan is not None:
+        node.destroy_subscription(sub_scan)
     th.join(timeout=10)
     node.spin_for(1.0)
     r = model_pose("gurdy")
@@ -332,7 +343,8 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
     PAIR_MAX = 0.25                                    # robot + object poses farther apart in sim time: not a slip sample
     sl = [x["slip"] for x in rows if x.get("pair_dt", 0.0) <= PAIR_MAX]
     return {"done": bool(w.f.done and not w.f.aborted and not w.aborted), "aborted": bool(w.aborted or w.f.aborted),
-            "abort_why": "fingers closed" if w.aborted else w.f.abort_why, "doors": w.f.doors, "no_odometry": no_odom, "abort_t": None if w.abort_t is None else round(w.abort_t - t0, 2),
+            "abort_why": w.abort_why if w.aborted else w.f.abort_why, "guard_stop": w.guard_stop,
+            "no_scan_ticks": w.no_scan_ticks, "doors": w.f.doors, "no_odometry": no_odom, "abort_t": None if w.abort_t is None else round(w.abort_t - t0, 2),
             "path_m": round(L, 3), "walked_m": round(dist, 3), "net_m": None if net is None else round(net, 3),
             "sim_s": round(node.sim - t0, 1), "wall_s": round(time.time() - w0, 1),
             "mean_speed": round(dist / T_, 4) if T_ else None, "rtf": round((node.sim - t0) / (time.time() - w0), 3),

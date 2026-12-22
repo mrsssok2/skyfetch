@@ -53,6 +53,13 @@ payload:
   ugv_carry_max_mps: 0.08
   never_pick_people: true
 
+ugv_lidar_guard:             # flag ugv_lidar_stop_guard (user 2026-12-22): the walk stops if the hexapod's OWN 2D lidar sees an obstacle ahead, whatever the map says
+  footprint_r_m: 0.34       # hexapod footprint radius (legs, grasp_topdown.FOOT_R); also the half-width of the corridor checked ahead
+  stop_margin_m: 0.10       # stop when an obstacle point is within footprint + this ahead in the direction of travel
+  self_ignore_m: 0.30       # returns nearer than this are the robot's own arm / carried object (grasp zone 0.25 m), ignored
+  min_points: 2             # beams needed (one noisy beam does not stop the walk)
+  scan_max_age_s: 0.3       # older scan = no motion (never walk blind)
+
 battery:                    # simulated battery, percent
   takeoff_min_pct: 40
   return_pct: 30

@@ -49,8 +49,13 @@ def may_move(h: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None) -> list[bool]:
+def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None, unknown_blocked: bool = False) -> list[bool]:
+    """unknown_blocked (flag ugv_unknown_blocked): unknown cells count as walls, with the same clearance."""
     c, u = cfg["fetch_chain"], cfg["ugv"]
+    if unknown_blocked:
+        g2 = g.copy()
+        g2.cells = [G.OCC if v == G.UNKNOWN else v for v in g.cells]
+        g = g2
     discs = [(h["drone"]["xy"][0], h["drone"]["xy"][1], c["drone_keepout_m"])]
     for x, y, *_ in h["low_cells"]:
         if exclude_xy is not None and math.hypot(x - exclude_xy[0], y - exclude_xy[1]) <= c["target_exclude_m"]:
@@ -104,6 +109,26 @@ def standoff(g, blocked, start, est, cls, n_yaw: int = 24, doors_u=None):
     return best
 
 
+def standoff_exists(g, blocked, start, est, cls, n_yaw: int = 24, doors_u=None) -> bool:
+    """Same feasibility as standoff() (some yaw gives a route, door routes included), but fast: plain routes for every
+    yaw first, then the door rebuild only in plain-length order until one works (the drone's in-flight check)."""
+    z = T.zone(cls)
+    cands = []
+    for k in range(n_yaw):
+        yaw = -math.pi + 2 * math.pi * k / n_yaw
+        x, y, _ = T.base_pose_for(est, z, yaw)
+        pts = _route(g, blocked, start, (x, y))
+        if pts is not None:
+            cands.append((path_length(pts), pts))
+    if doors_u is None:
+        return bool(cands)
+    from skyfetch_core.ugv_doors import door_route
+    for _, pts in sorted(cands, key=lambda c: c[0]):
+        if door_route(g, blocked, pts, doors_u)[0] is not None:
+            return True
+    return False
+
+
 def putdown_pose(g, blocked, start, aim_xy, yaw_now, n_yaw: int = 24, doors_u=None):
     """Base pose putting the HELD object (at aim_xy in the base frame) on the home centre; the current yaw first."""
     yaws = [yaw_now] + [yaw_now + 2 * math.pi * k / n_yaw * s for k in range(1, n_yaw // 2 + 1) for s in (1, -1)]
@@ -152,6 +177,12 @@ class Chain:
         self.doors_u = self.u if flag("ugv_door_crossing", overrides=flags) else None
         self.wrist_yaw = flag("ugv_wrist_yaw", overrides=flags)              # toolbox handle yaw + re-view
         self.held_per_class = flag("held_check_per_class", overrides=flags)
+        self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)
+        self.guard = None                                                      # own-lidar stop guard (user 2026-12-22)
+        if flag("ugv_lidar_stop_guard", overrides=flags):
+            from skyfetch_core.config import safety
+            self.guard = (safety_cfg or safety())["ugv_lidar_guard"]
+        self._door_fail = None
         self.rec = {"phases": [], "events": [], "slip": [], "routes": {}}
         self._ph = None
 
@@ -181,6 +212,8 @@ class Chain:
         i = 1
         while i < len(pts):
             for x, y in steps([pts[i - 1][:2], pts[i][:2]], step_m):
+                if not self._guard_ok(x, y):
+                    return False
                 self.p.teleport(x, y, yaw)
                 self.p.wait(dt)
                 if holding and not self._held():
@@ -190,6 +223,26 @@ class Chain:
                 if not self._door_teleport(pts, i, yaw, step_m, dt):
                     return False
             i += 1
+        return True
+
+    def _guard_ok(self, x, y) -> bool:
+        """Flag ugv_lidar_stop_guard, teleport walk: before each step, the robot's OWN scan must show nothing ahead
+        (in the step's direction) within footprint + margin. Otherwise the walk stops for good (FAILED_LIDAR_STOP)."""
+        if self.guard is None:
+            return True
+        from skyfetch_core.lidar_guard import check
+        x0, y0, yaw = self.p.pose()
+        sc = self.p.scan()
+        if sc is None:
+            self._door_fail = ("FAILED_LIDAR_STOP", "lidar guard: no fresh scan (never walk blind)")
+            self._ev("lidar_stop", "no scan")
+            return False
+        g = check(x0, y0, yaw, (x - x0, y - y0), sc[0], sc[1], self.guard)
+        if g["stop"]:
+            self.rec["lidar_stop"] = dict(g, xy=[round(x0, 3), round(y0, 3)])
+            self._door_fail = ("FAILED_LIDAR_STOP", f"own lidar: obstacle {g['nearest_ahead_m']} m ahead")
+            self._ev("lidar_stop", f"{x0:.2f},{y0:.2f} ahead {g['nearest_ahead_m']}")
+            return False
         return True
 
     def _door_teleport(self, pts, i, yaw, step_m, dt) -> bool:
@@ -223,6 +276,8 @@ class Chain:
         le = math.dist(c, pts[ke][:2]) if ke is not None else L
         na = (cx - mx * L, cy - my * L)
         for x, y in steps([self.p.pose()[:2], na], step_m):       # onto the measured centreline
+            if not self._guard_ok(x, y):
+                return False
             self.p.teleport(x, y, yaw)
             self.p.wait(dt)
         pts[i] = (na[0], na[1], "approach")
@@ -283,7 +338,7 @@ class Chain:
         self.cls = h["ask"]["class"]
         est = tuple(h["estimate"])
         g = grid_from(h["map"])
-        blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est)
+        blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est, unknown_blocked=self.unknown_blocked)
         x0, y0, yaw0 = self.p.pose()
         self._phase("nav_out")
         so = standoff(g, blocked, (x0, y0), est, self.cls, doors_u=self.doors_u)
@@ -328,7 +383,7 @@ class Chain:
         self._m0 = self.p.measure()
         self._phase("carry")
         x, y, yaw = self.p.pose()
-        blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y))
+        blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y), unknown_blocked=self.unknown_blocked)
         pose, pts = putdown_pose(g, blocked_c, (x, y), aim, yaw, doors_u=self.doors_u)
         if pose is None:
             return self._finish("FAILED_NO_PATH_HOME", "no route home on the drone's map")
@@ -337,8 +392,11 @@ class Chain:
         if self.c.get("carry_mode", "teleport") == "walk":      # design.md §12.19: the carry walks for real
             if abs(_wrap(pose[2] - yaw)) > 1e-6:
                 return self._finish("FAILED_NO_PATH_HOME", "walking carry keeps the heading: no put-down pose at it")
-            self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"], door=self._door_kw())
+            self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"], door=self._door_kw(), guard=self.guard)
             why_ = self.rec["walk"].get("abort_why") or ""
+            if self.rec["walk"].get("aborted") and why_.startswith("lidar"):
+                self._ev("lidar_stop", why_)
+                return self._finish("FAILED_LIDAR_STOP", why_)
             if self.rec["walk"].get("aborted") and ("not aligned" in why_ or "not measured" in why_):
                 self._ev("door_not_aligned", why_)
                 return self._finish("FAILED_DOOR_NOT_MEASURED" if "not measured" in why_ else
@@ -349,6 +407,8 @@ class Chain:
             if abs(_wrap(pose[2] - yaw)) > 1e-6 and not self._turn(pose[2], holding=True):
                 return self._finish("FAILED_DROPPED", "dropped while turning")
             if not self._walk(pts, pose[2], self.c["step_carry_m"], self.u["carry_speed_mps"], holding=True):
+                if self._door_fail:
+                    return self._finish(*self._door_fail)
                 return self._finish("FAILED_DROPPED", "dropped while carrying")
         self._phase("held_check")                                # robot's own evidence, before the put-down
         hc = self.p.held_check(self.cls, per_class=self.held_per_class)

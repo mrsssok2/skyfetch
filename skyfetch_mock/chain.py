@@ -169,7 +169,20 @@ class MockPort:
              for v in DS.scan_rects(W.wall_rects(), x, y, ang, rmin=0.15, rmax=8.0)]
         return UD.measure(x, y, ang, r, guess, normal, load_yaml("mission.yaml")["ugv"])
 
-    def walk(self, pts, yaw, speed, door=None):
+    def scan(self):
+        """Own 2D lidar (360 rays, 0.15-8 m) ray-cast against the TRUE walls: (body-frame angles, ranges)."""
+        from skyfetch_core import door_scan as DS
+        ang = DS.lidar_angles(360, -3.1415925, 3.1415925)
+        return ang, DS.scan_rects(W.wall_rects(), self.x, self.y, [a + self.yaw for a in ang], rmin=0.15, rmax=8.0)
+
+    def _guard(self, guard, x, y):
+        if guard is None:
+            return None
+        from skyfetch_core.lidar_guard import check
+        g = check(self.x, self.y, self.yaw, (x - self.x, y - self.y), *self.scan(), guard)
+        return g if g["stop"] else None
+
+    def walk(self, pts, yaw, speed, door=None, guard=None):
         """Kinematic carry walk (0.02 m per 0.25 s); the held object follows unless a drop is injected.
         door (flag ugv_door_crossing): the Follower drives a kinematic robot at 20 Hz (door stops, alignment)."""
         n0 = self.teleports
@@ -186,6 +199,10 @@ class MockPort:
                     y += self.door_kick * dt
                 self.t += dt
                 if math.dist((x, y), last) >= 0.02 or f.done:
+                    g = self._guard(guard, x, y)
+                    if g is not None:
+                        return {"done": False, "aborted": True, "abort_why": f"lidar: obstacle {g['nearest_ahead_m']} m ahead",
+                                "guard_stop": g, "doors": f.doors, "steps": self.teleports - n0}
                     t_keep = self.t
                     self.teleport(x, y, self.yaw)
                     self.t, last = t_keep, (x, y)
@@ -194,6 +211,10 @@ class MockPort:
             return {"done": f.done and not f.aborted, "aborted": f.aborted, "abort_why": f.abort_why,
                     "doors": f.doors, "steps": self.teleports - n0}
         for x, y in FC.steps(pts, 0.02):
+            g = self._guard(guard, x, y)
+            if g is not None:
+                return {"done": False, "aborted": True, "abort_why": f"lidar: obstacle {g['nearest_ahead_m']} m ahead",
+                        "guard_stop": g, "steps": self.teleports - n0}
             self.teleport(x, y, yaw)
             self.t += 0.02 / speed
         return {"done": True, "max_cmd_speed": speed, "steps": self.teleports - n0}

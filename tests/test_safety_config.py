@@ -22,6 +22,9 @@ PINS = {
     ("payload", "uav_max_kg"): ("max", 0.0), ("payload", "ugv_max_kg"): ("max", 0.08),
     ("payload", "ugv_max_grip_width_m"): ("max", 0.07), ("payload", "ugv_carry_max_mps"): ("max", 0.08),
     ("payload", "never_pick_people"): ("eq", True),
+    ("ugv_lidar_guard", "footprint_r_m"): ("min", 0.34), ("ugv_lidar_guard", "stop_margin_m"): ("min", 0.10),
+    ("ugv_lidar_guard", "self_ignore_m"): ("max", 0.30), ("ugv_lidar_guard", "min_points"): ("max", 2),
+    ("ugv_lidar_guard", "scan_max_age_s"): ("max", 0.3),
     ("battery", "takeoff_min_pct"): ("min", 40), ("battery", "return_pct"): ("min", 30),
     ("battery", "emergency_land_pct"): ("min", 20),
 }

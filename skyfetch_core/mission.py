@@ -42,6 +42,12 @@ class Mission:
         self._doors_cache = (None, [])
         self.unreached_rooms: list = []
         self._confirm_deferred = False
+        # flag explore_until_hexapod_path (user 2026-12-22, after d5): return only with a known hexapod route
+        self.until_path = flag("explore_until_hexapod_path", overrides)
+        self.awaiting_path = False
+        self.hex_path_checks, self._hex_check_t = 0, None
+        self.path_runner = None            # e.g. concurrent.futures executor (mission_node): the check off the control thread
+        self._hex_fut = None
         self.ignored_detections = 0               # detections dropped in the pad / home zones (user 2026-12-21)            # a confirmation waited for a door crossing to end (logged once)
         self.confirm_xy = None           # rooms the search did not cover (with SEARCH_INCOMPLETE)
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
@@ -467,7 +473,19 @@ class Mission:
             self._land_at(st.xy, self.after_land or "done")
 
     def _s_explore_plan(self, st) -> None:
-        if self._found():
+        if self.awaiting_path:
+            due = self._hex_check_t is None or self.t - self._hex_check_t >= self.cfg["uav"]["hex_path_check_s"]
+            if self._hex_fut is not None or due:
+                r = self._hex_path_poll()
+                if r is not None:
+                    self._hex_check_t = self.t
+                if r:
+                    self._ev("hexapod_path_known", f"after {self.hex_path_checks} checks")
+                    self.awaiting_path = False
+                    self.after_land = "ugv"
+                    self.f.hold(); self.f.fixed_yaw = None
+                    self._go_home(); return
+        elif self._found():
             return
         if self.t - (self.explore_t0 or self.t) > self.cfg["uav"]["explore_max_s"]:
             self._ev("explore_timeout", "")
@@ -512,6 +530,8 @@ class Mission:
             self._set("EXPLORE_PLAN")
 
     def _found(self) -> bool:
+        if self.awaiting_path:
+            return False                             # already confirmed; exploring for the hexapod's route
         tr = self.tracker.confirmed(self.ask["class"], self.ask.get("color"))
         if tr is None:
             return False
@@ -530,8 +550,55 @@ class Mission:
 
     def _s_confirm(self, st) -> None:
         if self.t - self.t_state >= self.cfg["uav"]["confirm_hover_s"]:
+            if self.until_path:
+                r = self._hex_path_poll()
+                if r is None and self.t - self.t_state < self.cfg["uav"]["confirm_hover_s"] + 10.0:
+                    return                                   # hover while the check runs off the control thread
+                self._hex_check_t = self.t
+                if not r:
+                    self._ev("hexapod_path_unknown", "exploring on for a known route home -> target")
+                    self.awaiting_path = True
+                    self._set("EXPLORE_PLAN"); return
+                self._ev("hexapod_path_known", "at the confirmation")
             self.after_land = "ugv"
             self._go_home()
+
+    def _hex_path_inputs(self):
+        low = []
+        if self.low is not None:
+            lg = self.low.grid
+            low = [[*lg.to_world(k % lg.w, k // lg.w), self.low.height.get(k, 0.0)] for k in self.low.recorded()]
+        est = (float(self.target.mean[0]), float(self.target.mean[1]))
+        return self.map.copy(), {"drone": {"xy": list(W.PAD)}, "low_cells": low}, est, self.ask["class"], self.cfg
+
+    @staticmethod
+    def _hex_path_compute(g, h, est, cls, cfg) -> bool:
+        """The hexapod's own planner (fetch_chain standoff feasibility, door routes) on a snapshot of the drone's map:
+        unknown cells blocked with the wall clearance, the drone's keep-out on the pad, low obstacles."""
+        from skyfetch_core import fetch_chain as FC
+        blocked = FC.blocked_for_hexapod(g, h, cfg, exclude_xy=est, unknown_blocked=True)
+        return FC.standoff_exists(g, blocked, W.HOME, est, cls, doors_u=cfg["ugv"])
+
+    def _hex_path_ok(self) -> bool:
+        self.hex_path_checks += 1
+        return self._hex_path_compute(*self._hex_path_inputs())
+
+    def _hex_path_poll(self):
+        """True / False, or None while a background check (path_runner) is still running."""
+        if self.path_runner is None:
+            return self._hex_path_ok()
+        if self._hex_fut is None:
+            self.hex_path_checks += 1
+            self._hex_fut = self.path_runner.submit(self._hex_path_compute, *self._hex_path_inputs())
+            return None
+        if not self._hex_fut.done():
+            return None
+        f, self._hex_fut = self._hex_fut, None
+        try:
+            return bool(f.result())
+        except Exception as e:                       # noqa: BLE001 - a failed check = path not known
+            self._ev("hexapod_path_check_error", repr(e)[:120])
+            return False
 
     def search_status(self):
         """(complete, unreached rooms, frontier cells inside the geofence) from the drone's OWN map and camera
@@ -556,6 +623,12 @@ class Mission:
         return (not fr and not rooms), sorted(rooms), len(fr)
 
     def _end_search(self, result: str, why: str = "") -> None:
+        if self.awaiting_path and self.target is not None:   # found: the budget ended before a known hexapod route
+            self._ev("hexapod_path_still_unknown", why)
+            self.awaiting_path = False
+            self.after_land = "ugv"
+            self.f.hold(); self.f.fixed_yaw = None
+            self._go_home(); return
         if result == NOT_FOUND:
             ok, rooms, nfr = self.search_status()
             if ok:

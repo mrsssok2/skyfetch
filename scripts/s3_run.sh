@@ -181,6 +181,7 @@ else
      -p yolo_detector:=${YOLO:-false} -p low_obstacle_layer:=${LOW_OBST:-false} \
      -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} \
      -p detector_low_priority:=${DET_LOWPRIO:-false} -p detector_stop_on_return:=${DET_STOP_RETURN:-false} \
+     -p explore_until_hexapod_path:=${UNTIL_HEX_PATH:-false} \
      -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $TARGET_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?

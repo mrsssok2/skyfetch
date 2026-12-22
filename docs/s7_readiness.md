@@ -20,8 +20,10 @@ records the set.
 | | `door_align_crossing`, `surface_clearance_planning`, `slam_mapping_only`, `door_passage_edges` | same | §12.8-12.12 |
 | | `vision_heading_detections`, `yaw_rate_cap` | same | INC-2026-12-21-11 |
 | | `detector_stop_on_return` | same | §12.20 (protective; cause partly open) |
+| | `explore_until_hexapod_path` | same | §12.21 |
 | Hexapod (1 ms) | `ugv_fetch_chain`, `ugv_door_crossing` | s5c_chain.sh → s5c_hexapod.sh | §12.18 |
 | | `ugv_wrist_yaw`, `held_check_per_class` | same | §12.20 |
+| | `ugv_unknown_blocked`, `ugv_lidar_stop_guard` | same | §12.21 |
 | | `ugv_visual_servo`, `ugv_topdown_grasp` (the chain always uses them) | fetch_chain | §12.17 |
 | | carry_mode `walk` (mission.yaml) | config | §12.19 |
 | OFF | `detector_low_priority` (no fix, run B), `diag_skip_inference` (diagnostic only), `ugv_local_search` (S1 mock feature, not in the chain) | | |

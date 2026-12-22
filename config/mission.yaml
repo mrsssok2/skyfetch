@@ -21,6 +21,7 @@ uav:
   look_dwell_s: 1.0
   yaw_rate_max_dps: 90.0       # flag yaw_rate_cap: commanded heading ramp (user 2026-12-21; INC-2026-12-21-11)
   confirm_hover_s: 1.0
+  hex_path_check_s: 5.0        # flag explore_until_hexapod_path: re-check the hexapod route at most this often (sim s; the check runs the hexapod planner)
   explore_max_s: 1500
   offboard_warmup_setpoints: 10
   # door crossing (flag door_align_crossing; user 2026-12-20 option b: change the flight, not the world)

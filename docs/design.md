@@ -361,3 +361,18 @@ Each stage gets its own plan, approved by the user, before it is built.
       `held_check_per_class`, carry_mode walk. Full list and the config freeze: `docs/s7_readiness.md`.
     - Then full-chain dev runs with the user's positions: lime mini_cone (6.8, 5.0), red mini_toolbox (2.8, 5.2)
       (`tests/dev/s5c_dev_v2.yaml`), then an S7 readiness review (not S7 itself) shown to the user.
+21. **After d5 (hexapod routed through an unmapped wall; INC-2026-12-22-01)** (user, 2026-12-22):
+    - Option (b): flag `explore_until_hexapod_path` (default OFF): after the confirmation the drone returns only
+      when its own map has a known-free hexapod route home -> target (the hexapod's planner, unknown blocked, door
+      routes); otherwise it keeps exploring; when the budget ends it returns anyway and reports FOUND (never
+      NOT_FOUND). The check runs off the control thread (worker; 0.3-0.8 s of planning on the host).
+    - Hexapod safety layer, map-independent: flag `ugv_lidar_stop_guard` (default OFF): the walk stops for good if the
+      hexapod's own lidar sees >= 2 beams within footprint 0.34 + margin 0.10 m ahead in the direction of travel
+      (thresholds `config/safety.yaml ugv_lidar_guard`; returns < 0.30 m are its own arm / carried object); no scan or
+      a scan older than 0.3 s = no motion. Checked on the carry walk (20 Hz) and before every teleport step.
+      Result FAILED_LIDAR_STOP (no false claim).
+    - Flag `ugv_unknown_blocked` (default OFF): unknown cells are walls for the hexapod, with the same clearance.
+    - All three are forced on in `scripts/s5c_chain.sh` (dev and held-out procedure §12.20).
+    - S7 build: object models for every class and colour in the brief, the large objects and the mannequin,
+      independent of the held-out suites. **No program reads `heldout/` again before S7, not even to count.** Then a
+      plan (Gazebo safety harness, quiet mode, freeze check) shown before building.

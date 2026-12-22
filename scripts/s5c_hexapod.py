@@ -45,7 +45,8 @@ class GazeboPort:
         self.poses = []                                    # every commanded pose (route clearance report)
         self.teleports = 0
         self.scan, self.n_scans = None, 0                  # latest /scan (hexapod 2D lidar, flag ugv_door_crossing)
-        if os.environ.get("UGV_DOOR_CROSSING", "false").lower() == "true":
+        if os.environ.get("UGV_DOOR_CROSSING", "false").lower() == "true" or \
+                os.environ.get("UGV_LIDAR_GUARD", "false").lower() == "true":
             from sensor_msgs.msg import LaserScan
             node.create_subscription(LaserScan, "/scan", self._on_scan, 5)
 
@@ -70,6 +71,22 @@ class GazeboPort:
                    "result": None if d is None else {"centre": list(d.centre), "normal": list(d.normal), "width": d.width},
                    "why": why}, open(os.path.join(self.out, f"door_scan_{self.n_scans}.json"), "w"))
         return d, why
+
+    def scan(self):
+        """Fresh own-lidar scan for the stop guard: (body-frame angles, ranges) newer than the last teleport, else None."""
+        import math as m_
+        t_need = self.n.sim
+        w0 = time.time()
+        while time.time() - w0 < 3.0:
+            if self.scan is not None and self.scan[0] >= t_need:
+                break
+            self.n.spin_for(0.05)
+        if self.scan is None or self.scan[0] < t_need:
+            return None
+        s = self.scan[1]
+        ang = [s.angle_min + k * s.angle_increment for k in range(len(s.ranges))]
+        rng = [r if (m_.isfinite(r) and s.range_min <= r <= s.range_max) else m_.inf for r in s.ranges]
+        return ang, rng
 
     def now(self):
         return self.n.sim
@@ -105,9 +122,9 @@ class GazeboPort:
         xy = None if r.obs is None or r.obs.xy is None else [float(v) for v in r.obs.xy]
         return {"ok": bool(r.ok), "code": r.code, "steps": r.steps, "xy": xy}
 
-    def walk(self, pts, yaw, speed, door=None):             # design.md §12.19: real walking (gurdy2 policy)
+    def walk(self, pts, yaw, speed, door=None, guard=None):  # design.md §12.19: real walking (gurdy2 policy)
         cls = self.target.split("_", 1)[1].rsplit("_", 1)[0]         # obj_<class>_<colour>
-        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls, door=door)
+        r = walk_carry(self.n, self.target, pts, yaw, speed=speed, cls=cls, door=door, guard=guard)
         self.walk_rows = r.pop("rows")
         rp = model_pose("gurdy")
         if rp:
@@ -181,7 +198,8 @@ def main():
     port = GazeboPort(node, rp[2] if rp else base_z, tname, out)  # (nominal 0.115 lifted the body 7.5 mm every step)
     env = lambda k: os.environ.get(k, "false").lower() == "true"          # noqa: E731
     flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
-             "held_check_per_class": env("HELD_PER_CLASS")}
+             "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),
+             "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD")}
     rec = FC.Chain(port, cfg, flags=flags).run(h)
     rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0

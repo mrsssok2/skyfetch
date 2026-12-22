@@ -4,6 +4,7 @@
 # The robot gets only the handoff (scripts/s5c_hexapod.py). ONE container, under the shared lock.
 #   scripts/s5c_hexapod.sh DRONE_DIR OUT_DIR
 set -euo pipefail
+LIDAR=false; { [ "${UGV_DOOR_CROSSING:-false}" = true ] || [ "${UGV_LIDAR_GUARD:-false}" = true ]; } && LIDAR=true   # own 2D lidar: door edges + stop guard
 cd "$(dirname "$0")/.."
 DRONE=${1:?drone phase dir}; out=${2:?out dir}
 IMAGE=skyfetch/px4:jazzy-v1.17.0
@@ -67,7 +68,7 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_
      /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \
      --ros-args -r /world/skyfetch_lab/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH && \
-     ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=true lidar:=${UGV_DOOR_CROSSING:-false} > $cin/hexapod.log 2>&1"
+     ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=true lidar:=$LIDAR > $cin/hexapod.log 2>&1"
 for i in $(seq 120); do dx "ros2 control list_controllers 2>/dev/null | grep -q 'arm_controller.*active'" && break; sleep 1; done
 dx "ros2 control list_controllers" > "$out/controllers.txt" 2>&1 || true
 grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controller not active"; tail -20 "$out/hexapod.log"; exit 5; }
@@ -82,7 +83,7 @@ grep -q "policy node: mode=" "$out/policy.log" || { echo "policy node did not st
 sleep 5
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} UGV_UNKNOWN_BLOCKED=${UGV_UNKNOWN_BLOCKED:-false} UGV_LIDAR_GUARD=${UGV_LIDAR_GUARD:-false} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e

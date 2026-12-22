@@ -70,6 +70,7 @@ class MissionNode(Node):
         self.declare_parameter("detector_low_priority", False)       # results 5.16-5.17 (IMU gaps)
         self.declare_parameter("detector_stop_on_return", False)
         self.declare_parameter("diag_skip_inference", False)         # DIAGNOSTIC ONLY (run A)
+        self.declare_parameter("explore_until_hexapod_path", False)  # user 2026-12-22 option (b), after d5
         # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
         # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
         self.declare_parameter("ugv_at_home", False)
@@ -77,7 +78,7 @@ class MissionNode(Node):
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
                                     "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
                                     "yaw_rate_cap", "detector_low_priority", "detector_stop_on_return",
-                                    "diag_skip_inference")}
+                                    "diag_skip_inference", "explore_until_hexapod_path")}
         self.det_stopped_at = None               # sim time when inference stopped (flag detector_stop_on_return)
         self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value
@@ -304,6 +305,9 @@ class MissionNode(Node):
             self.guard = StreamGuard(self.px4)
             flight = Flight(self.guard, SafetyFilter(self.scfg), self.cfg, overrides=self.overrides)
             self.mission = Mission(flight, flight.safety, self.cfg, self.grid, overrides=self.overrides)
+            if self.overrides["explore_until_hexapod_path"]:     # the hexapod-route check off the control thread
+                from concurrent.futures import ThreadPoolExecutor
+                self.mission.path_runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hexpath")
             self.mission.door_map = self.fine
             self.get_logger().info(f"PX4 connected; flags {self.overrides} (door_align={self.mission.door_align})")
         st = self.mission.f.state()
@@ -377,6 +381,8 @@ class MissionNode(Node):
             r["map_coverage"] = coverage(self.truth, self.grid)
             r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
             r["events"] = m.events
+            r["hexapod_path"] = {"flag": self.overrides["explore_until_hexapod_path"], "checks": m.hex_path_checks,
+                                 "events": [e for e in m.events if str(e[1]).startswith("hexapod_path")]}
             r["state_log"] = self.state_log
             r["scans_received"] = self.scans
             r["doors_measured"] = doors_found(m.events, "door_measured")
