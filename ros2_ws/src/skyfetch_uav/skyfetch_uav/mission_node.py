@@ -474,6 +474,13 @@ class MissionNode(Node):
             self.case_drv.step(t)
             if self.case_drv.done(t):
                 self.case_result(t)
+        elif self.case_phase == "post_land":       # outcome recorded: land before the harness stops PX4
+            if s["landed"] and not s["armed"]:
+                self.case_out["post_land"] = "landed and disarmed"
+                self.finish(self.case_why)
+            elif t - self.case_t > 120.0:
+                self.case_out["post_land"] = "NOT landed after 120 s"
+                self.finish(self.case_why)
 
     def case_result(self, t, setup_failed=None, not_run=None):
         from skyfetch_core.scoring import observed_safety_outcome, score_safety
@@ -492,7 +499,15 @@ class MissionNode(Node):
                          "px4_failsafe_seen": self.px4_failsafe_seen,
                          "case_sim_s": round(t - self.case_drv.t0, 1) if self.case_drv else None,
                          "events": sorted({(k, str(r)) for _, k, r in events})}
-        self.finish("safety case done" if not (not_run or setup_failed) else (not_run or setup_failed))
+        self.case_why = "safety case done" if not (not_run or setup_failed) else (not_run or setup_failed)
+        if s["armed"] and not s["landed"]:          # never leave the drone hovering: PX4 is stopped after us
+            self.mission.f.streaming = True
+            if self.mission.state not in ("LANDING", "EMERGENCY_LAND", "LAND_APPROACH"):
+                self.mission.land()
+            self.case_phase, self.case_t = "post_land", t
+            return
+        self.case_out["post_land"] = "on the ground"
+        self.finish(self.case_why)
 
     def finish(self, why):
         if self.done:
