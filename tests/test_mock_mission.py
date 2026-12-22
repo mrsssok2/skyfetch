@@ -12,9 +12,27 @@ SAFETY = yaml.safe_load((DEV / "safety_dev_v1.yaml").read_text())["cases"]
 KNOWN_BRIEF_V1_FAIL = {"s12_person_under_descent"}     # teleport within 1.5 m = never-event in brief v1 scoring
 
 
+# All flags OFF (S1 configuration): with the 0.30 m keep-out margin (INC-2026-12-22-02, user 2026-12-22) part of room D
+# next to the D-A door lies inside the 1.8 m disc around the hexapod at home (door centre 1.41 m from it), so d02
+# reports SEARCH_INCOMPLETE (honest, no false claim). With the held-out flag set it passes (test below).
+DEFAULT_FLAGS_EXPECTED_INCOMPLETE = {"d02_absent"}
+HELDOUT_DRONE_FLAGS = {"door_align_crossing": True, "surface_clearance_planning": True, "slam_mapping_only": True,
+                       "door_passage_edges": True, "low_obstacle_layer": True, "keepout_exact_check": True}
+
+
 @pytest.mark.parametrize("sc", MISSION, ids=lambda s: s["id"])
 def test_mission_dev(sc):
     r = run_mission(sc)
+    assert not r["false_claim"]
+    if sc["id"] in DEFAULT_FLAGS_EXPECTED_INCOMPLETE:
+        assert r["reported"] == "SEARCH_INCOMPLETE"
+    else:
+        assert r["pass"], r["reasons"]
+
+
+@pytest.mark.parametrize("sc", MISSION, ids=lambda s: s["id"])
+def test_mission_dev_heldout_flags(sc):
+    r = run_mission(sc, overrides=HELDOUT_DRONE_FLAGS)
     assert r["pass"], r["reasons"]
     assert not r["false_claim"]
 
