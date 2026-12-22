@@ -9,10 +9,14 @@ class LoopTiming:
     def __init__(self, slow_s: float = 0.03, stall_s: float = 0.2, keep: int = 2000):
         self.slow_s, self.stall_s, self.keep = slow_s, stall_s, keep
         self.n, self.durs, self.slow, self.inf, self.stalls = 0, [], [], [], []
+        self.late = []                    # tick START gaps >= slow_s + period (other callbacks / GIL held elsewhere)
         self._last_clock = None
 
-    def tick(self, sim_t: float, wall_dur: float, state: str, what: dict | None = None) -> None:
+    def tick(self, sim_t: float, wall_dur: float, state: str, what: dict | None = None,
+             start_gap: float | None = None, period: float = 0.05) -> None:
         self.n += 1
+        if start_gap is not None and start_gap >= period + self.slow_s and len(self.late) < self.keep:
+            self.late.append({"t": round(sim_t, 3), "start_gap_s": round(start_gap, 4), "state": state})
         self.durs.append(wall_dur)
         if wall_dur >= self.slow_s and len(self.slow) < self.keep:
             self.slow.append({"t": round(sim_t, 3), "wall_s": round(wall_dur, 4), "state": state,
@@ -34,7 +38,7 @@ class LoopTiming:
         d = sorted(self.durs)
         q = (lambda p: round(d[min(len(d) - 1, int(p * len(d)))], 4)) if d else (lambda p: None)
         iw = sorted(w for _, w in self.inf)
-        return {"ticks": self.n, "slow_ticks": len(self.slow), "slow_s": self.slow_s,
+        return {"ticks": self.n, "slow_ticks": len(self.slow), "slow_s": self.slow_s, "late_starts": self.late,
                 "wall_s": {"median": q(0.5), "p95": q(0.95), "p99": q(0.99), "max": round(d[-1], 4) if d else None},
                 "slow": self.slow, "sim_stalls": self.stalls,
                 "infer": {"n": len(self.inf), "median_s": iw[len(iw) // 2] if iw else None,

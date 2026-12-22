@@ -194,7 +194,8 @@ class MockPort:
         if door is not None:
             from skyfetch_core.walk_follow import Follower
             d = dict(door)
-            f = Follower(pts, speed, yaw, speed_max=0.08, k_ct=d.pop("k_ct"), door=d)
+            sm = {k: d.pop(k) for k in ("smooth_tau", "accel") if k in d}
+            f = Follower(pts, speed, yaw, speed_max=0.08, k_ct=d.pop("k_ct"), door=d, **sm)
             dt, t0, last = 0.05, self.t, (self.x, self.y)
             while not f.done and self.t - t0 < 3000:
                 vx, vy, _ = f.cmd(self.x, self.y, self.yaw, self.t)

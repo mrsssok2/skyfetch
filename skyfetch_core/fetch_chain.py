@@ -184,6 +184,7 @@ class Chain:
         self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)
         self.people = flag("people_input", overrides=flags)                    # person discs from the handoff
+        self.smoothing = flag("carry_cmd_smoothing", overrides=flags)          # INC-2026-12-22-11
         self.guard = None                                                      # own-lidar stop guard (user 2026-12-22)
         if flag("ugv_lidar_stop_guard", overrides=flags):
             from skyfetch_core.config import safety
@@ -304,7 +305,8 @@ class Chain:
         if self.doors_u is None:
             return None
         u = self.doors_u
-        return {"k_ct": u["cross_track_k"], "arrive_tol": u["door_arrive_tol_m"], "align_tol": u["door_align_tol_m"],
+        sm = {"smooth_tau": u["carry_smooth_tau_s"], "accel": u["carry_accel_mps2"]} if self.smoothing else {}
+        return {**sm, "k_ct": u["cross_track_k"], "arrive_tol": u["door_arrive_tol_m"], "align_tol": u["door_align_tol_m"],
                 "settle_s": u["door_settle_s"], "max_s": u["door_align_max_s"], "approach_m": u["door_approach_m"],
                 "measure": getattr(self.p, "measure_door", None)}
 

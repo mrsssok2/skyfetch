@@ -63,6 +63,8 @@ explorer:
 ugv:
   speed_mps: 0.10              # gurdy2 policy, Nav2 limit 0.15; measured typical ~0.1
   carry_speed_mps: 0.08        # = safety.yaml payload.ugv_carry_max_mps
+  carry_smooth_tau_s: 0.5      # flag carry_cmd_smoothing (INC-2026-12-22-11): steer from a low-passed pose (gait sway ~2 Hz attenuated ~6x)
+  carry_accel_mps2: 0.1        # flag carry_cmd_smoothing: commanded velocity changes at most this fast
   clearance_m: 0.35
   person_keepout_m: 0.6        # hexapod body + person, contact avoidance
   standoff_m: 0.5

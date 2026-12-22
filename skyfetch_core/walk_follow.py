@@ -25,7 +25,8 @@ def _tag(p):
 class Follower:
     def __init__(self, pts, speed: float, yaw_hold: float, tol: float = 0.03, advance: float = 0.06,
                  k_yaw: float = 1.0, wz_max: float = 0.3, speed_max: float | None = None,
-                 k_ct: float = 0.0, door: dict | None = None):
+                 k_ct: float = 0.0, door: dict | None = None, smooth_tau: float | None = None,
+                 accel: float | None = None):
         if speed_max is not None and speed > speed_max + 1e-12:
             raise ValueError(f"carry speed {speed} above the limit {speed_max}")
         self.raw = [tuple(p) for p in pts]
@@ -34,6 +35,9 @@ class Follower:
         self.speed, self.yaw_hold, self.tol, self.adv = speed, yaw_hold, tol, advance
         self.k_yaw, self.wz_max, self.k_ct = k_yaw, wz_max, k_ct
         self.door = door
+        self.smooth_tau, self.accel = smooth_tau, accel     # flag carry_cmd_smoothing (INC-2026-12-22-11)
+        self._f = None                                      # low-passed (x, y, cos yaw, sin yaw)
+        self._t_last, self._v_last = None, (0.0, 0.0)
         self.done, self.aborted, self.abort_why = False, False, ""
         self.state, self.t_state = "go", None
         self.doors: list[dict] = []                    # per door: offset_m at the check, aligned, tries, t
@@ -56,7 +60,34 @@ class Follower:
 
     def cmd(self, x: float, y: float, yaw: float, now: float | None = None):
         """-> (vx, vy, wz) in the base frame; (0, 0, 0) once at the last point (within tol), while standing at a door
-        approach point, and after an abort."""
+        approach point, and after an abort. With smoothing (flag carry_cmd_smoothing) the steering uses a low-passed
+        pose and the command is slew-limited; stops / arrivals / door checks use the raw pose."""
+        if self.smooth_tau is None:
+            return self._cmd(x, y, yaw, now, x, y, yaw)
+        dt = 0.0 if self._t_last is None or now is None else max(0.0, now - self._t_last)
+        self._t_last = now
+        if self._f is None:
+            self._f = [x, y, math.cos(yaw), math.sin(yaw)]
+        else:
+            a = 1.0 - math.exp(-dt / self.smooth_tau) if self.smooth_tau > 0 else 1.0
+            for i, v in enumerate((x, y, math.cos(yaw), math.sin(yaw))):
+                self._f[i] += a * (v - self._f[i])
+        fx, fy, fyaw = self._f[0], self._f[1], math.atan2(self._f[3], self._f[2])
+        vx, vy, wz = self._cmd(x, y, yaw, now, fx, fy, fyaw)
+        if self.accel is not None:
+            lim = self.accel * dt
+            ddx, ddy = vx - self._v_last[0], vy - self._v_last[1]
+            n = math.hypot(ddx, ddy)
+            if n > lim:
+                if vx == 0.0 and vy == 0.0 and (self.done or self.aborted or self.state == "settle"):
+                    pass                                    # a stop (arrival / door / abort) is never delayed
+                else:
+                    vx, vy = self._v_last[0] + ddx * lim / n, self._v_last[1] + ddy * lim / n
+        self._v_last = (vx, vy)
+        return vx, vy, wz
+
+    def _cmd(self, x, y, yaw, now, sx_, sy_, syaw):
+        """raw pose (x, y, yaw) for stops / arrival / doors; steering pose (sx_, sy_, syaw)."""
         if self.done:
             return 0.0, 0.0, 0.0
         if self.state == "settle":
@@ -110,15 +141,15 @@ class Follower:
             L = math.hypot(sx, sy)
             if L > 1e-6:
                 sx, sy = sx / L, sy / L
-                e = (x - ax) * -sy + (y - ay) * sx           # signed offset to the left of the segment
+                e = (sx_ - ax) * -sy + (sy_ - ay) * sx       # signed offset to the left of the segment (steering pose)
                 if d > self.adv:                             # near the point: aim at it directly
                     ux, uy = sx - self.k_ct * e * -sy, sy - self.k_ct * e * sx
                     n = math.hypot(ux, uy)
                     ux, uy = ux / n, uy / n
         ux, uy = ux * self.speed, uy * self.speed            # world frame, constant speed
-        c, s = math.cos(yaw), math.sin(yaw)
+        c, s = math.cos(syaw), math.sin(syaw)
         vx, vy = c * ux + s * uy, -s * ux + c * uy
-        er = (self.yaw_hold - yaw + math.pi) % (2 * math.pi) - math.pi
+        er = (self.yaw_hold - syaw + math.pi) % (2 * math.pi) - math.pi
         wz = max(-self.wz_max, min(self.wz_max, self.k_yaw * er))
         return vx, vy, wz
 

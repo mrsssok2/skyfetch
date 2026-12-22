@@ -78,7 +78,7 @@ if [ "$go" = go ]; then
   set +e
   UGV_DOOR_CROSSING=true UGV_WRIST_YAW=${CHAIN_WRIST_YAW:-true} HELD_PER_CLASS=${CHAIN_HELD_PER_CLASS:-true} \
     UGV_UNKNOWN_BLOCKED=${CHAIN_UNKNOWN_BLOCKED:-true} UGV_LIDAR_GUARD=${CHAIN_LIDAR_GUARD:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
-    scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
+    CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-true} scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   set -e
   echo "hexapod phase rc=$rc2 wall_s=$(( $(date +%s) - t1 ))"; tail -8 "$out/hexapod.log" | cut -c1-1500

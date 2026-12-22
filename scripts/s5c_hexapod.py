@@ -200,7 +200,8 @@ def main():
     env = lambda k: os.environ.get(k, "false").lower() == "true"          # noqa: E731
     flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
              "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),
-             "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD"), "people_input": env("PEOPLE_INPUT")}
+             "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD"), "people_input": env("PEOPLE_INPUT"),
+             "carry_cmd_smoothing": env("CARRY_SMOOTH")}
     rec = FC.Chain(port, cfg, flags=flags).run(h)
     rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0

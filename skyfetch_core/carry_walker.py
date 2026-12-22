@@ -20,7 +20,8 @@ class CarryWalker:
                  door: dict | None = None, guard: dict | None = None):
         d = dict(door or {})
         k_ct = d.pop("k_ct", 0.0)
-        self.f = Follower(pts, speed, yaw_hold, speed_max=CARRY_MAX_MPS, k_ct=k_ct, door=d or None)
+        sm = {k: d.pop(k) for k in ("smooth_tau", "accel") if k in d}   # flag carry_cmd_smoothing
+        self.f = Follower(pts, speed, yaw_hold, speed_max=CARRY_MAX_MPS, k_ct=k_ct, door=d or None, **sm)
         self.period_s, self.pose_max_age_s = period_s, pose_max_age_s
         self.pose, self.pose_t = None, None
         self.stale_ticks, self.ticks = 0, 0

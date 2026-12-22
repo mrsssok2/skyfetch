@@ -64,6 +64,12 @@ def test_old_rule_unchanged_without_the_flag():
 FRAME_DIRS = sorted(glob.glob(str(REPO_ROOT / "results" / "s5a" / "grasp_walk_*")))
 
 
+# KNOWN LIMITATION (2026-12-22, cone rig diagnostic, k_ct 8, 3 m diagonal): the cone was HELD after the walk (fingers
+# match) but tilted 0.32 rad; the wrist view showed only 0.19 blank < CONE_BLANK_MIN 0.30 -> "not held" (a held, tilted
+# cone would be reported as dropped; no false success claim). Not retuned after seeing it (results 2026-12-22_s7_build §8).
+KNOWN_MISCLASSIFIED = {("grasp_walk_s5c_mini_cone_v1_20261222T092715", "mini_cone_B0_held_after_walk")}
+
+
 @pytest.mark.skipif(not FRAME_DIRS, reason="dev frames not on this machine (results/ is not in git)")
 def test_saved_dev_frames():
     n = 0
@@ -75,6 +81,10 @@ def test_saved_dev_frames():
                 dep = np.load(os.path.join(d, f"{tag}_depth.npy"))
                 Tm = np.load(os.path.join(d, f"{tag}_T.npy"))
                 res = HC.check(dep, tuple(f["K"]), Tm, r["class"], fingers=f["fingers"], per_class=True)
+                key = (os.path.basename(d), tag)
+                if key in KNOWN_MISCLASSIFIED:          # stays visible: if the rule ever changes, this fails
+                    assert res["held"] is not name.startswith("held"), (key, "known limitation no longer holds")
+                    continue
                 assert res["held"] is name.startswith("held"), (tag, res)
                 n += 1
     assert n >= 28

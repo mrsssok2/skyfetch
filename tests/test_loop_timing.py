@@ -22,3 +22,10 @@ def test_sim_clock_stall_detected():
     lt.clock(wall=0.9, sim=0.5)                   # sim advanced 0.05 in 0.45 s wall: gz stalled
     s = lt.summary()
     assert s["sim_stalls"] and s["sim_stalls"][0]["wall_gap_s"] >= 0.4
+
+
+def test_late_tick_starts():
+    lt = LoopTiming(slow_s=0.03)
+    lt.tick(1.0, 0.004, "X", start_gap=0.05, period=0.05)
+    lt.tick(1.5, 0.004, "X", start_gap=0.5, period=0.05)
+    assert len(lt.summary()["late_starts"]) == 1

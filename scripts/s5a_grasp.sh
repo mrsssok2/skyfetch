@@ -65,7 +65,7 @@ if [ $WALK = true ]; then                # as S2c (scripts/s2_smoke.sh walk): IM
 fi
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} WALK_DIST=${WALK_DIST:-1.0} WALK_DIR=${WALK_DIR:-} WALK_KCT=${WALK_KCT:-0} WALK_FINE=${WALK_FINE:-0} KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} WALK_DIST=${WALK_DIST:-1.0} WALK_DIR=${WALK_DIR:-} WALK_KCT=${WALK_KCT:-0} WALK_FINE=${WALK_FINE:-0} WALK_SMOOTH=${WALK_SMOOTH:-0} KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e

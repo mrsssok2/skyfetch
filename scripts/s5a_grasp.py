@@ -293,12 +293,14 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
 
         def on_dyn(m):
             o = b = None
+            if not fine.get("names"):
+                fine["names"] = sorted({tf.child_frame_id for tf in m.transforms})[:80]
             for tf in m.transforms:
                 n_ = tf.child_frame_id
-                if n_ == name:
-                    o = tf.transform
-                elif n_ == "gurdy":
-                    b = tf.transform
+                if n_ == name or n_.endswith("/" + name) or n_ == f"{name}::link" or n_.startswith(name + "::"):
+                    o = o or tf.transform
+                elif n_ == "gurdy" or n_ in ("gurdy::base_link", "base_link"):
+                    b = b or tf.transform
             if o is not None and b is not None:
                 q, qb = o.rotation, b.rotation
                 fine["pose"].append([round(node.sim, 4), round(o.translation.x, 5), round(o.translation.y, 5),
@@ -306,6 +308,9 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
                                      round(b.translation.x, 5), round(b.translation.y, 5), round(b.translation.z, 5),
                                      round(qb.x, 5), round(qb.y, 5), round(qb.z, 5), round(qb.w, 5)])
         sub_fine = node.create_subscription(TFMessage, "/world/skyfetch_lab/dynamic_pose/info", on_dyn, 50)
+        # the bridged poses carry no names: record the gz text stream (with names) too; this process stops it below
+        gz_echo = subprocess.Popen(["gz", "topic", "-e", "-t", "/world/skyfetch_lab/dynamic_pose/info"],
+                                   stdout=open(fine_out + ".gz.txt", "w"), stderr=subprocess.DEVNULL)
 
     def on_timer():
         if cls is not None:
@@ -357,6 +362,8 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
         node.destroy_subscription(sub_scan)
     if sub_fine is not None:
         node.destroy_subscription(sub_fine)
+        gz_echo.terminate()
+        gz_echo.wait(timeout=10)
         json.dump(fine, open(fine_out, "w"))
     th.join(timeout=10)
     node.spin_for(1.0)
@@ -409,7 +416,8 @@ def walk_probe(node, name, base_z, out, tag, wps, ig, dist=1.0, direction=(-1.0,
     pts = [(r[0], r[1]), (r[0] + direction[0] * dist, r[1] + direction[1] * dist)]
     res["walk_cfg"] = {"dist": dist, "dir": list(direction), "k_ct": kct}
     res["walk"] = walk_carry(node, name, pts, r[5], cls=name.split("_", 1)[1].rsplit("_", 1)[0],
-                             door={"k_ct": kct} if kct else None, fine_out=os.path.join(out, f"{tag}_walk_fine.json")
+                             door=({"k_ct": kct, **({"smooth_tau": 0.5, "accel": 0.1} if os.environ.get("WALK_SMOOTH") == "1"
+                                                   else {})} if kct else None), fine_out=os.path.join(out, f"{tag}_walk_fine.json")
                              if os.environ.get("WALK_FINE") == "1" else None)
     save("held_after_walk")
     node.arm(list(reversed(wps[ig:-1])), 0.4)

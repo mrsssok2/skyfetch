@@ -179,17 +179,29 @@ class MissionNode(Node):
                 run = lambda rgb: detect_tiled(self.det, rgb)          # noqa: E731
             else:
                 run = self.det
+            run0 = run
+
+            def run(rgb, run0=run0):                   # inference interval for the IMU-gap diagnostic (report only)
+                s0, w0 = self.now(), time.perf_counter()
+                out = run0(rgb)
+                self.lt.infer(s0, time.perf_counter() - w0)
+                return out
             self.det_worker = perception.DetectorWorker(run, nice=10 if self.overrides["detector_low_priority"] else None,
                                                         skip=self.overrides["diag_skip_inference"])
             self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
         if self.overrides["yolo_detector"] or self.overrides["low_obstacle_layer"]:
             self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
+        from skyfetch_core.loop_timing import LoopTiming
+        self.lt = LoopTiming()                         # IMU-gap diagnostic (user 2026-12-22): report only
+        self._mission_dt = 0.0
         self.create_timer(self.dt, self.tick)
         self.create_timer(1.0 / self.cfg["camera"]["rate_hz"], self.on_camera_timer)
 
     # ---- inputs -------------------------------------------------------------------------------------------------
     def on_clock(self, m):
         s, w = m.clock.sec + m.clock.nanosec * 1e-9, time.time()
+        if hasattr(self, "lt"):
+            self.lt.clock(time.monotonic(), s)
         if self.last_clock is None:
             self.last_clock = (s, w)
         elif w - self.last_clock[1] >= 5.0:
@@ -330,6 +342,16 @@ class MissionNode(Node):
             self.diag.add_map(t, self.fine, self.gt[1:] if self.gt is not None else None)
 
     def tick(self):
+        w0 = time.perf_counter()
+        gap = None if getattr(self, "_tick_w0", None) is None else w0 - self._tick_w0
+        self._tick_w0 = w0
+        self._mission_dt = 0.0
+        self._tick()
+        if hasattr(self, "lt"):
+            self.lt.tick(self.now(), time.perf_counter() - w0, self.mission.state if self.mission else "-",
+                         {"mission": self._mission_dt}, start_gap=gap, period=self.dt)
+
+    def _tick(self):
         t = self.now()
         self.record_slam(t)
         if self.mission is not None:
@@ -373,7 +395,9 @@ class MissionNode(Node):
             self.case_tick(t)
         ppl = self.people_for_mission(t)
         age = (t - self.people_t if self.people_t is not None else 1e9) if self.overrides["people_input"] else None
+        wm = time.perf_counter()
         self.mission.tick(t, self.dt, ppl, self.ugv_xy, people_age=age)
+        self._mission_dt = time.perf_counter() - wm
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
             self.state_log.append((round(t, 2), self.mission.state))
         if self.gt is not None:
@@ -537,6 +561,7 @@ class MissionNode(Node):
             r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
             r["events"] = m.events
             r["safety_case"] = getattr(self, "case_out", None)
+            r["loop_timing"] = self.lt.summary()
             r["people"] = {"flag": self.overrides["people_input"], "last": [list(p) for p in self.people],
                            "min_airborne": self.person_min, "input_age_max_s": round(self.people_age_max, 3)}
             r["hexapod_path"] = {"flag": self.overrides["explore_until_hexapod_path"], "checks": m.hex_path_checks,
