@@ -18,6 +18,8 @@ class Flight:
         u = cfg["uav"]
         # flag yaw_rate_cap (INC-2026-12-21-11): commanded heading ramped at <= yaw_rate_max_dps
         self.yaw_rate = math.radians(u["yaw_rate_max_dps"]) if flag("yaw_rate_cap", overrides) else None
+        # flag keepout_exact_check (INC-2026-12-22-02): carrots + their segments checked at 1.5 + planner margin
+        self.keepout_margin = safety.planner_margin if flag("keepout_exact_check", overrides) else 0.0
         self._yaw_sent, self._t_sent = None, None
         self.cruise = u["cruise_speed_mps"]
         self.tol = u["arrive_tol_m"]
@@ -149,7 +151,7 @@ class Flight:
         return self._yaw_sent
 
     def _try_carrot(self, t: float, new, st: UavState) -> bool:
-        d = self.safety.filter_setpoint(st, new, self.people, self.ugv)
+        d = self.safety.filter_setpoint(st, new, self.people, self.ugv, margin=self.keepout_margin)
         if d.action == REJECT:
             self.events.append((t, "carrot_reject", d.rule))
             self.blocked = True

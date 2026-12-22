@@ -24,3 +24,4 @@ held_check_per_class: false  # held check per class: finger joints within 3 mm o
 ugv_unknown_blocked: false  # hexapod routes treat unknown map cells like walls (same clearance); off = unknown cells are passable (d5: route through the unmapped C-D wall)
 ugv_lidar_stop_guard: false  # hexapod walk stops if its own lidar sees an obstacle ahead within footprint + margin (safety.yaml ugv_lidar_guard), whatever the map says; off = no lidar check while walking
 explore_until_hexapod_path: false  # after the target is confirmed the drone keeps exploring until its map has a known-free hexapod route home -> target (or the explore budget ends); off = return at once
+keepout_exact_check: false  # every carrot setpoint + the segment from the current position checked at 1.5 m + keepout.planner_margin_m (exact distance), planner discs one grid cell larger; off = carrots checked at 1.5 m only (INC-2026-12-22-02)

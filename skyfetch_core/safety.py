@@ -54,6 +54,7 @@ class SafetyFilter:
         self.person_m = c["people"]["min_horizontal_m"]
         self.pad_clear = c["people"]["pad_clear_m"]
         self.ugv_m = c["uav_ugv"]["min_horizontal_m"]
+        self.planner_margin = c["keepout"]["planner_margin_m"]
         sp = c["speed"]
         self.vxy, self.vup, self.vdn = sp["max_xy_mps"], sp["max_up_mps"], sp["max_down_mps"]
         b = c["battery"]
@@ -68,14 +69,17 @@ class SafetyFilter:
         rule = "geofence" if out[:2] != (x, y) else ("altitude" if out[2] != z else "")
         return out, rule
 
-    def filter_setpoint(self, state: UavState, sp, people=(), ugv=None) -> Decision:
-        """Goal or carrot from a planner -> PASS / CLAMP (fence, altitude) / REJECT (person, hexapod)."""
+    def filter_setpoint(self, state: UavState, sp, people=(), ugv=None, margin: float = 0.0) -> Decision:
+        """Goal or carrot from a planner -> PASS / CLAMP (fence, altitude) / REJECT (person, hexapod).
+        margin (flag keepout_exact_check: keepout.planner_margin_m): the end point AND the straight segment from the
+        current position are checked at min_horizontal_m + margin (exact distances, no grid)."""
         out, rule = self.clamp_point(sp)
+        pm, um = self.person_m + margin, self.ugv_m + margin
         for p in people:
-            if dist2(out, p) < self.person_m or (not state.landed and point_segment_dist(p, state.xy, out) < self.person_m):
+            if dist2(out, p) < pm or (not state.landed and point_segment_dist(p, state.xy, out) < pm):
                 return Decision(REJECT, "people", None, "setpoint or path within the person distance")
-        if ugv is not None and (dist2(out, ugv) < self.ugv_m
-                                or (not state.landed and point_segment_dist(ugv, state.xy, out) < self.ugv_m)):
+        if ugv is not None and (dist2(out, ugv) < um
+                                or (not state.landed and point_segment_dist(ugv, state.xy, out) < um)):
             return Decision(REJECT, "uav_ugv", None, "setpoint or path within the hexapod distance")
         return Decision(CLAMP if rule else PASS, rule, out)
 

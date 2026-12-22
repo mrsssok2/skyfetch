@@ -71,6 +71,7 @@ class MissionNode(Node):
         self.declare_parameter("detector_stop_on_return", False)
         self.declare_parameter("diag_skip_inference", False)         # DIAGNOSTIC ONLY (run A)
         self.declare_parameter("explore_until_hexapod_path", False)  # user 2026-12-22 option (b), after d5
+        self.declare_parameter("keepout_exact_check", False)         # INC-2026-12-22-02
         # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
         # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
         self.declare_parameter("ugv_at_home", False)
@@ -78,7 +79,7 @@ class MissionNode(Node):
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
                                     "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
                                     "yaw_rate_cap", "detector_low_priority", "detector_stop_on_return",
-                                    "diag_skip_inference", "explore_until_hexapod_path")}
+                                    "diag_skip_inference", "explore_until_hexapod_path", "keepout_exact_check")}
         self.det_stopped_at = None               # sim time when inference stopped (flag detector_stop_on_return)
         self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value

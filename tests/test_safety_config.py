@@ -12,7 +12,7 @@ PINS = {
     ("altitude", "over_cap_descend_m"): ("max", 0.2),
     ("people", "min_horizontal_m"): ("min", 1.5), ("people", "never_over_person"): ("eq", True),
     ("people", "pad_clear_m"): ("min", 1.5),
-    ("uav_ugv", "min_horizontal_m"): ("min", 1.5),
+    ("uav_ugv", "min_horizontal_m"): ("min", 1.5), ("keepout", "planner_margin_m"): ("min", 0.30),
     ("speed", "max_xy_mps"): ("max", 0.8), ("speed", "max_up_mps"): ("max", 0.4), ("speed", "max_down_mps"): ("max", 0.3),
     ("estop", "air_action"): ("eq", "land"), ("estop", "motor_cut_in_air"): ("eq", False),
     ("estop", "disarm_only_when_landed"): ("eq", True),

@@ -376,3 +376,13 @@ Each stage gets its own plan, approved by the user, before it is built.
     - S7 build: object models for every class and colour in the brief, the large objects and the mannequin,
       independent of the held-out suites. **No program reads `heldout/` again before S7, not even to count.** Then a
       plan (Gazebo safety harness, quiet mode, freeze check) shown before building.
+22. **Keep-out after the uav_ugv violation (INC-2026-12-22-02)** (user, 2026-12-22): planner margin around people and
+    the hexapod **0.30 m** (`config/safety.yaml keepout.planner_margin_m`, pinned); flag `keepout_exact_check`
+    (default OFF, forced on in `s5c_chain.sh`): every carrot setpoint and the straight segment from the current
+    position to it checked at 1.5 + 0.30 m exactly, planner discs one grid cell larger. The 1.5 m rule is unchanged.
+    Honest consequence: requests for points 1.5-1.8 m from a person or the hexapod are refused (over-refusal band;
+    1.5-1.65 m before). Then rerun d5 and d6.
+    - Harness decisions: restart PX4 for every safety case; battery injected where PX4 itself reads it (its simulated
+      battery parameters or the battery topic PX4 consumes), never a fake value inside our mission code, labelled
+      honestly; people dev run: mannequin (7.0, 5.0), target purple small_box (5.3, 2.9), all S4 flags on. Then build
+      the harness, quiet mode and freeze check as planned.

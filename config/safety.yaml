@@ -24,6 +24,9 @@ people:
 uav_ugv:
   min_horizontal_m: 1.5     # drone vs hexapod while airborne (user decision 2026-12-18)
 
+keepout:                    # INC-2026-12-22-02 (user 2026-12-22): planning margin around people and the hexapod
+  planner_margin_m: 0.30    # planner discs = min_horizontal_m + this (was mission.yaml keepout_margin_m 0.15: goal 1.611 m + 0.117 m overshoot -> 1.486 m); flag keepout_exact_check also checks every carrot + its segment at this distance
+
 speed:
   max_xy_mps: 0.8
   max_up_mps: 0.4

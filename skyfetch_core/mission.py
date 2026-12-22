@@ -53,7 +53,8 @@ class Mission:
         self.door_map: G.Grid | None = None      # finer map for door detection (mission node: the SLAM map at 0.05 m)
         u = cfg["uav"]
         self.alt, self.clear, self.guard = u["cruise_alt_m"], u["wall_clearance_m"], u["obstacle_guard_m"]
-        self.margin = u["keepout_margin_m"]
+        self.margin = self.s.planner_margin                  # keepout.planner_margin_m (INC-2026-12-22-02)
+        self.exact_keepout = flag("keepout_exact_check", overrides)
         c = cfg["camera"]
         self.cam = Camera(c["width"], c["height"], c["hfov_rad"], c["pitch_down_rad"], c["range_m"],
                           tuple(c.get("mount_xyz", (0.0, 0.0, 0.0))))
@@ -103,9 +104,10 @@ class Mission:
         return True
 
     def _discs(self):
-        d = [(p[0], p[1], self.s.person_m + self.margin) for p in self.people]
+        extra = self.map.res if self.exact_keepout else 0.0  # rounding allowance: grid paths clear the exact check
+        d = [(p[0], p[1], self.s.person_m + self.margin + extra) for p in self.people]
         if self.ugv_xy is not None:
-            d.append((self.ugv_xy[0], self.ugv_xy[1], self.s.ugv_m + self.margin))
+            d.append((self.ugv_xy[0], self.ugv_xy[1], self.s.ugv_m + self.margin + extra))
         return d
 
     def on_depth(self, t: float, depth, pose) -> None:

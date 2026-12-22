@@ -27,7 +27,7 @@ t0=$(date +%s)
 set +e
 OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=${CHAIN_YOLO:-true} LOW_OBST=${CHAIN_LOW_OBST:-true} DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
   SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true DET_STOP_RETURN=${CHAIN_DET_STOP_RETURN:-true} \
-  UNTIL_HEX_PATH=${CHAIN_UNTIL_HEX_PATH:-true} \
+  UNTIL_HEX_PATH=${CHAIN_UNTIL_HEX_PATH:-true} KEEPOUT_EXACT=${CHAIN_KEEPOUT_EXACT:-true} \
   scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
 set -e

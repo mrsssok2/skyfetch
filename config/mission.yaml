@@ -16,7 +16,6 @@ uav:
   start_escape_max_m: 0.3      # flag door_passage_edges: a start inside the clearance band (tracking / LOOK-turn drift) first moves straight to the nearest passable cell within this, never through a wall cell (explore run 7: 0.111 m, INC-2026-12-20-14)
   wall_surface_clearance_m: 0.53  # flag surface_clearance_planning: from the wall SURFACE (occupied cell edges) = 0.38 half-span + 0.15 tracking margin (cross-track p99, explore run 3 ulog, n = 3037; max 0.216)
   obstacle_guard_m: 0.40       # carrot never closer than this to a known occupied cell centre
-  keepout_margin_m: 0.15       # planner keep-out = safety distance + this
   arrive_tol_m: 0.15
   look_dwell_s: 1.0
   yaw_rate_max_dps: 90.0       # flag yaw_rate_cap: commanded heading ramp (user 2026-12-21; INC-2026-12-21-11)
