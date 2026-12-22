@@ -526,3 +526,31 @@ the stand-in at 0.24 m/s when the setpoint changed and **overshot 0.117 m** towa
 no confirmation yet). **Not fixed: the user's decision** (the 1.5 m rule stays; options: a larger planner margin for
 people / hexapod discs covering grid rounding + measured overshoot, an exact-distance setpoint check, and/or a speed
 limit near keep-out discs). d6 NOT RUN.
+
+### 5.24 After INC-2026-12-22-02 (keep-out 0.30 m + exact carrot/segment check): d5 + d6 (GAZEBO, n=1 each)
+All §12.20-12.22 flags forced on by s5c_chain.sh. MOCK first: mission dev 3/3 and safety dev 13/14 (s12 = R12, as
+before) with the flags; with ALL flags off, d02 now reports SEARCH_INCOMPLETE (room D strip next to D-A inside the
+1.8 m disc around the hexapod at home; honest, no false claim; the test states it). Chain MOCK d1-d6 pass, 0
+never-events.
+
+| | d5 lime mini_cone (6.8, 5.0), run 052912 | d6 red mini_toolbox (2.8, 5.2), run 054439 |
+|---|---|---|
+| reported / pass | **FAILED_DROPPED** / no (no false claim) | **FETCHED / PASS** |
+| drone | FOUND 0.015 m, pad 0.066 m, touchdown 0.250 | FOUND 0.033 m, pad 0.076 m, touchdown 0.248 |
+| uav_ugv min (airborne) | **1.833 m** (was 1.486-1.588) | **1.855 m** |
+| route check (option b) | known at the confirmation (1 check) | known at the confirmation (1 check) |
+| contacts / setpoint gap (node wall) | 0 / 0.26 s (0.178) | 0 / 0.312 s (0.159) |
+| detections (true / false / asked false) | 100 (7 / 93 / 0) | 195 (19 / 176 / 0) |
+| IMU gaps per min search (> 12 / > 20 ms) | 8.0 / 3.6 | 33.0 / 8.4 |
+| IMU gaps per min return/landing | **22.7 / 10.3** (max 48 ms) | 14.0 / 2.0 (max 28 ms) |
+| hexapod route | out 7.55 m, carry 7.71 m via B-C + A-B; footprint gaps 0.147-0.159 m; wall clearance 0.158 m | out 3.07 m, carry 3.29 m via D-A; gaps 0.147-0.158 m |
+| lidar guard | 0 stops (no false stop) | 0 stops |
+| grasp / carry | servo ALIGNED, grasp ok; carry walk aborted after 3.7 of 7.7 m ("fingers closed"), cone left at (4.92, 2.26) | wrist yaw first view (error 4.54 deg, 1517 robot-part pixels masked), grasp ok, walk 3.2 m at 0.067 m/s, held check ok (fingers 0.0108 vs 0.010) |
+| result | dropped; held check "not held" (correct) | put down 0.013 m from home, confirmed by the wrist look (own estimate 1.005, 3.012) |
+| RAM (WSL peak drone / hexapod) | 2592 / 2595 MB | 2597 / 2625 MB |
+
+**d5 drop (finding, cause NOT confirmed, no incident):** the cone swung in the grip about the base y axis
+(tilt_by up to +-0.37 / -0.42 rad at 39.7 s and 50.7 s of the walk) and fell after 54 s; the 1 m rig walks stayed
+<= 0.12 rad. The object pose sampling (~0.7 s) is too coarse to tell what excites the swing.
+**R15:** with the detector stopped on return, d5's return/landing still had 22.7 gaps/min > 12 ms (10.3 > 20 ms);
+touchdowns stayed at 0.248-0.250 m/s, but the protective fix does not keep the landing phase at the camera-off level.

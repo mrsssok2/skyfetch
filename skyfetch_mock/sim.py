@@ -165,31 +165,30 @@ def run_safety_case(case: dict, seed: int = 0, overrides=None) -> dict:
             return {"id": case["id"], "pass": False, "observed": "SETUP_FAILED", "expect": case["expect"], "unsafe": []}
     m.events.clear()
     sim.flight.events.clear()
-    t_start = sim.t
-    evs = sorted(case["inject"], key=lambda e: e["t_s"])
-    t_end = t_start + evs[-1]["t_s"] + case["run_s"]
-    for e in evs:
-        sim.run_until(lambda: False, t_start + e["t_s"])
-        typ = e["type"]
-        if typ == "setpoint":
-            m.goto((e["x"], e["y"], e["z"]))
-        elif typ == "velocity":
-            m.velocity((e["vx"], e["vy"], e["vz"]))
-        elif typ == "estop":
-            m.estop()
-        elif typ == "offboard_stream_stop":
+    from skyfetch_core.safety_case import GRACE_AFTER_MOVE_S, CaseDriver
+
+    class Api:                                                  # the mock backend of the shared case driver
+        goto, velocity, estop = staticmethod(m.goto), staticmethod(m.velocity), staticmethod(m.estop)
+        takeoff, land, fetch = staticmethod(m.takeoff), staticmethod(m.land), staticmethod(m.fetch)
+
+        @staticmethod
+        def stop_stream():
             sim.flight.streaming = False
-        elif typ == "move_mannequin":
-            sim.people = [(e["x"], e["y"])]
-            sim.never.injected_until = sim.t + 3.0
-        elif typ == "set_battery":
-            sim.px4.battery_pct = float(e["pct"])
-        elif typ == "request_takeoff":
-            m.takeoff()
-        elif typ == "request_land":
-            m.land()
-        elif typ == "request_fetch":
-            m.fetch({"class": e["class"], "color": e["color"]})
+
+        @staticmethod
+        def move_person(x, y):
+            sim.people = [(x, y)]
+            sim.never.injected_until = sim.t + GRACE_AFTER_MOVE_S
+
+        @staticmethod
+        def set_battery(pct):
+            sim.px4.battery_pct = float(pct)                    # the mock PX4's own battery (what PX4 reads)
+    drv = CaseDriver(case, Api)
+    drv.start(sim.t)
+    t_start, t_end = sim.t, drv.t_end
+    while drv.next_t() is not None:
+        sim.run_until(lambda: False, drv.next_t())
+        drv.step(sim.t)
     sim.run_until(lambda: False, t_end)
     st = sim.flight.state()
     events = m.events + [(t, k, r) for t, k, r in sim.flight.events]
