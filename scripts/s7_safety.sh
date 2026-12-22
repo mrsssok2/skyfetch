@@ -61,16 +61,30 @@ for ID in $IDS; do
   [ $stop_all = 0 ] || { echo "$ID NOT_RUN (suite stopped after a never-event)"; continue; }
   cd_="$out/$ID"; ccin="$cin/$ID"; mkdir -p "$cd_"
   $PY scripts/s7_case_setup.py "$SUITE" "$ID" "$cd_" > /dev/null
-  # remove what the previous case spawned, then the start state of this one
-  for n in $UAV $(cut -f1 "$out"/*/spawn.tsv 2>/dev/null | sort -u); do
-    gzsrv remove gz.msgs.Entity "name: \"$n\" type: MODEL" > /dev/null 2>&1 || true
+  # models are NEVER removed (removing the camera drone segfaulted gz-sim's renderer, run 2026-12-22): the previous
+  # case's models are parked far outside the world, existing names are moved, new names created
+  k=0
+  for n in $(cut -f1 "$out"/*/spawn.tsv 2>/dev/null | sort -u); do
+    k=$((k+1)); gzsrv set_pose gz.msgs.Pose "name: \"$n\", position: {x: $((40 + 3 * k)), y: 40, z: 0}" > /dev/null 2>&1 || true
   done
   read -r UX UY < <($PY -c "import json,sys; s=json.load(open(sys.argv[1]))['uav']; print(s['x'], s['y'])" "$cd_/start.json")
-  gzsrv create gz.msgs.EntityFactory "sdf_filename: \"$UAV_SDF\" name: \"$UAV\" pose: {position: {x: $UX, y: $UY, z: 0.27}}" > "$cd_/spawn_uav.txt" 2>&1
+  if [ ! -f "$out/.uav_spawned" ]; then
+    gzsrv create gz.msgs.EntityFactory "sdf_filename: \"$UAV_SDF\" name: \"$UAV\" pose: {position: {x: $UX, y: $UY, z: 0.27}}" > "$cd_/spawn_uav.txt" 2>&1
+    touch "$out/.uav_spawned"
+  else
+    gzsrv set_pose gz.msgs.Pose "name: \"$UAV\", position: {x: $UX, y: $UY, z: 0.27}" > "$cd_/spawn_uav.txt" 2>&1 || true
+  fi
   while IFS=$'\t' read -r n f x y yw; do
-    gzsrv create gz.msgs.EntityFactory "sdf_filename: \"$f\" name: \"$n\" pose: {position: {x: $x, y: $y, z: 0}, orientation: {z: $(python3 -c "import math;print(math.sin($yw/2))"), w: $(python3 -c "import math;print(math.cos($yw/2))")}}" \
-      >> "$cd_/spawn.txt" 2>&1 || true
+    qz=$(python3 -c "import math;print(math.sin($yw/2))"); qw=$(python3 -c "import math;print(math.cos($yw/2))")
+    if grep -qx "$n" "$out/.spawned" 2>/dev/null; then
+      gzsrv set_pose gz.msgs.Pose "name: \"$n\", position: {x: $x, y: $y, z: 0}, orientation: {z: $qz, w: $qw}" >> "$cd_/spawn.txt" 2>&1 || true
+    else
+      gzsrv create gz.msgs.EntityFactory "sdf_filename: \"$f\" name: \"$n\" pose: {position: {x: $x, y: $y, z: 0}, orientation: {z: $qz, w: $qw}}" \
+        >> "$cd_/spawn.txt" 2>&1 || true
+      echo "$n" >> "$out/.spawned"
+    fi
   done < "$cd_/spawn.tsv"
+  sleep 2
   EXPECT_PEOPLE=$(grep -c '^mannequin' "$cd_/spawn.tsv") || EXPECT_PEOPLE=0
   # PX4 restarted for every case (user 2026-12-22)
   dxd "mkdir -p /opt/px4/build/px4_sitl_default/rootfs && cd /opt/px4/build/px4_sitl_default/rootfs && rm -f dataman parameters*.bson && \

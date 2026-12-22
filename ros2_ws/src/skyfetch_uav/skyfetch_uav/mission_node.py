@@ -124,6 +124,7 @@ class MissionNode(Node):
             self.ugv_xy = (ug["x"], ug["y"]) if ug else W.HOME     # the hexapod stand-in stands there
             self.case_phase = "setup"
             self.grid.cells = list(self.truth.cells)  # known map: the cases test the safety layer, not mapping
+            self.fine.cells = list(G.truth_grid(0.05).cells)   # ... and the fine map (doors are found on it)
         self.uav_ugv_min = None            # min horizontal drone-hexapod distance while airborne (ground truth)
         self.gt = None
         self.gt_prev = None
