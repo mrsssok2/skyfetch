@@ -472,6 +472,8 @@ class MissionNode(Node):
                 self.floor_since = None
         if self.mission.state == "DONE" and not s["armed"] and self.case is None:   # case mode: the case clock ends it
             self.finish("done")
+        elif self.safety_stop is not None and t - self.safety_stop["t"] > 120.0:   # reliability pass: never hang after
+            self.finish("safety stop: landing not confirmed within 120 s")      # a safety stop (d6 crash run hung 30+ min)
 
     # ---- S7 safety case mode ------------------------------------------------------------------------------------
     def stop_stream(self):

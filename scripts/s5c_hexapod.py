@@ -18,6 +18,7 @@ sys.path.insert(0, "/home/ubuntu/skyfetch")
 sys.path.insert(0, "/home/ubuntu/skyfetch/scripts")
 sys.path.insert(0, "/home/ubuntu/skyfetch/third_party/gurdy_core")
 import rclpy  # noqa: E402
+from rosgraph_msgs.msg import Clock  # noqa: E402
 
 from s5a_grasp import (FINGERS, Rig, ServoRig, model_pose, set_pose, walk_carry, wrist_frame,  # noqa: E402
                        wrist_yaw_with_review)
@@ -192,12 +193,41 @@ def main():
     base_z = load_robot("/home/ubuntu/skyfetch/ros2_ws/src/gurdy_description/config/robot.yaml").stance["body_height"] + 0.005
     rclpy.init()
     node = Rig()
-    node.ac.wait_for_server(timeout_sec=60)
+    # reliability pass (user 2026-12-22): a hang becomes FAILED_TIMEOUT, the run always ends with a result
+    import threading
+    from skyfetch_core.watchdog import ProgressWatchdog
+    wd = ProgressWatchdog(stall_s=900.0, sim_stall_s=120.0, budget_s=2700.0, wall0=time.time())
+    node.create_subscription(Clock, "/clock", lambda m: wd.clock(m.clock.sec + m.clock.nanosec * 1e-9, time.time()), 10)
+
+    def watch():
+        while True:
+            time.sleep(5.0)
+            why = wd.check(time.time())
+            if why:
+                json.dump({"chain": {"result": "FAILED_TIMEOUT", "why": why, "phases": [], "events": []},
+                           "timeout": why}, open(os.path.join(out, "hexapod.json"), "w"), indent=1)
+                print("RESULT " + json.dumps({"result": "FAILED_TIMEOUT", "why": why}), flush=True)
+                os._exit(3)
+    threading.Thread(target=watch, daemon=True).start()
+    if not node.ac.wait_for_server(timeout_sec=60):
+        json.dump({"chain": {"result": "FAILED_TIMEOUT", "why": "arm action server not available", "phases": [],
+                             "events": []}}, open(os.path.join(out, "hexapod.json"), "w"), indent=1)
+        os._exit(3)
+    wd.note("arm server", time.time())
     node.spin_for(1.0)
     start = {n: model_pose(n) for n in names}
     w0, s0 = time.time(), node.sim
     rp = model_pose("gurdy")                               # S5c probe: teleport at the MEASURED standing height
     port = GazeboPort(node, rp[2] if rp else base_z, tname, out)  # (nominal 0.115 lifted the body 7.5 mm every step)
+    for meth in ("pose", "teleport", "wait", "arm", "gripper", "fingers", "servo", "walk", "wrist_yaw", "held_check",
+                 "confirm_put_down", "measure_door", "own_scan", "measure"):
+        f0 = getattr(port, meth, None)
+        if f0 is not None:
+            def wrapped(*a, _f=f0, _m=meth, **k):
+                r = _f(*a, **k)
+                wd.note(_m, time.time())                    # progress = a port call returned
+                return r
+            setattr(port, meth, wrapped)
     env = lambda k: os.environ.get(k, "false").lower() == "true"          # noqa: E731
     flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
              "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),

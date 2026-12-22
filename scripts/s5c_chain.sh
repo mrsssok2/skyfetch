@@ -52,6 +52,7 @@ PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python
 if [ "${DRONE_ONLY:-false}" = true ]; then           # re-measure the drone phase only (user 2026-12-21)
   echo "DRONE_ONLY: hexapod phase NOT run"; exit $rc1
 fi
+HEX_TIMEOUT_S=${HEX_TIMEOUT_S:-3300}   # outer backstop (the program's own watchdog trips at 45 min)
 go=$($PY - "$out/drone/explore.json" <<'PY'
 import json, sys
 try:
@@ -78,8 +79,17 @@ if [ "$go" = go ]; then
   set +e
   UGV_DOOR_CROSSING=true UGV_WRIST_YAW=${CHAIN_WRIST_YAW:-true} HELD_PER_CLASS=${CHAIN_HELD_PER_CLASS:-true} \
     UGV_UNKNOWN_BLOCKED=${CHAIN_UNKNOWN_BLOCKED:-true} UGV_LIDAR_GUARD=${CHAIN_LIDAR_GUARD:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
-    CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${CHAIN_HELD_FINGERS_FIRST:-true} scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
+    CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${CHAIN_HELD_FINGERS_FIRST:-true} \
+    timeout $HEX_TIMEOUT_S scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
+  if [ ! -s "$out/hexapod/hexapod.json" ]; then            # reliability pass: the run always ends with a result
+    mkdir -p "$out/hexapod"
+    python3 - "$out/hexapod/hexapod.json" "$rc2" <<'PYT'
+import json, sys
+json.dump({"chain": {"result": "FAILED_TIMEOUT", "why": f"hexapod phase ended without a result (rc {sys.argv[2]}; 124 = outer timeout)",
+                     "phases": [], "events": []}}, open(sys.argv[1], "w"), indent=1)
+PYT
+  fi
   set -e
   echo "hexapod phase rc=$rc2 wall_s=$(( $(date +%s) - t1 ))"; tail -8 "$out/hexapod.log" | cut -c1-1500
 fi

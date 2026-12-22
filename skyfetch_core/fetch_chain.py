@@ -403,6 +403,9 @@ class Chain:
                 return self._finish("FAILED_NO_PATH_HOME", "walking carry keeps the heading: no put-down pose at it")
             self.rec["walk"] = self.p.walk(pts, yaw, self.u["carry_speed_mps"], door=self._door_kw(), guard=self.guard)
             why_ = self.rec["walk"].get("abort_why") or ""
+            if self.rec["walk"].get("no_odometry"):            # never walk blind: an infrastructure failure, reported
+                self._ev("no_odometry", "carry walk")
+                return self._finish("FAILED_INFRA_NO_ODOMETRY", "no odometry for the carry walk (walking blind refused)")
             if self.rec["walk"].get("aborted") and why_.startswith("lidar"):
                 self._ev("lidar_stop", why_)
                 return self._finish("FAILED_LIDAR_STOP", why_)

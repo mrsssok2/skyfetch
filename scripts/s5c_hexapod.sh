@@ -74,7 +74,8 @@ dx "ros2 control list_controllers" > "$out/controllers.txt" 2>&1 || true
 grep -q "arm_controller.*active" "$out/controllers.txt" || { echo "arm controller not active"; tail -20 "$out/hexapod.log"; exit 5; }
 sleep 8
 # design.md §12.19: the carry walks with gurdy2's policy (IMU bridge + policy node, as S2c)
-dxd "ros2 run ros_gz_bridge parameter_bridge /imu@sensor_msgs/msg/Imu[gz.msgs.IMU /model/gurdy/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry /scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan --ros-args -r /model/gurdy/odometry:=/odom/ground_truth > $cin/bridge_imu.log 2>&1"
+bridge_start() { dxd "echo \$\$ > /tmp/bridge_odom.pid; exec ros2 run ros_gz_bridge parameter_bridge /imu@sensor_msgs/msg/Imu[gz.msgs.IMU /model/gurdy/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry /scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan --ros-args -r /model/gurdy/odometry:=/odom/ground_truth > $cin/bridge_imu.log 2>&1"; }
+bridge_start
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH \
      && ros2 run gurdy_policy policy_node --ros-args -p model:=/home/ubuntu/skyfetch/models/policy/terrain_dr2_15M.onnx \
      > $cin/policy.log 2>&1"
@@ -82,6 +83,24 @@ for i in $(seq 60); do grep -q "policy node: mode=" "$out/policy.log" 2>/dev/nul
 grep -q "policy node: mode=" "$out/policy.log" || { echo "policy node did not start"; tail -20 "$out/policy.log"; exit 4; }
 sleep 5
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
+# reliability pass (user 2026-12-22): the odometry feed must be there before the hexapod moves; restart the bridge
+# (its own PID from the pidfile) once; still missing -> an honest infrastructure failure, the robot never walks blind
+check_odom() { dx "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && timeout 20 ros2 topic echo --once /odom/ground_truth > /dev/null 2>&1"; }
+if ! check_odom; then
+  echo "odometry feed missing: restarting the bridge once"
+  dx "kill \$(cat /tmp/bridge_odom.pid) 2>/dev/null; sleep 2"
+  bridge_start
+  sleep 5
+  if ! check_odom; then
+    echo "odometry feed still missing after the bridge restart: FAILED_INFRA_NO_ODOMETRY"
+    python3 - "$out/hexapod.json" <<'PYO'
+import json, sys
+json.dump({"chain": {"result": "FAILED_INFRA_NO_ODOMETRY", "why": "no /odom/ground_truth before the hexapod phase, also after one bridge restart",
+                     "phases": [], "events": []}}, open(sys.argv[1], "w"), indent=1)
+PYO
+    exit 0
+  fi
+fi
 set +e
 dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} UGV_UNKNOWN_BLOCKED=${UGV_UNKNOWN_BLOCKED:-false} UGV_LIDAR_GUARD=${UGV_LIDAR_GUARD:-false} PEOPLE_INPUT=${PEOPLE_INPUT:-false} CARRY_SMOOTH=${CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${HELD_FINGERS_FIRST:-false} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
   > "$out/run.log" 2>&1
