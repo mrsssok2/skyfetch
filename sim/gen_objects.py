@@ -46,8 +46,12 @@ def emit(cls: str) -> Path:
             (d / "meshes" / f"{mn}.obj").write_text(GO.cone_obj(*p["size"]))
         g = geom(p, mn)
         x, y, z = p["pos"]
+        cg, cz = g, z
+        if p["kind"] == "mesh_cone":                  # INC-2026-12-22-03: a mesh collision crashed gz (DART/ODE OdeMesh)
+            rb, rt, hh = p["size"]                    # -> conservative primitive: cylinder of the BASE radius
+            cg, cz = f"<cylinder><radius>{rb:.4f}</radius><length>{hh:.4f}</length></cylinder>", z + hh / 2
         r, gg, b = p["rgb"]
-        body.append(f'        <collision name="c{i}"><pose>{x:.4f} {y:.4f} {z:.4f} 0 0 0</pose><geometry>{g}</geometry></collision>\n'
+        body.append(f'        <collision name="c{i}"><pose>{x:.4f} {y:.4f} {cz:.4f} 0 0 0</pose><geometry>{cg}</geometry></collision>\n'
                     f'        <visual name="v{i}"><pose>{x:.4f} {y:.4f} {z:.4f} 0 0 0</pose><geometry>{g}</geometry>'
                     f'<material><ambient>{r:.3f} {gg:.3f} {b:.3f} 1</ambient><diffuse>{r:.3f} {gg:.3f} {b:.3f} 1</diffuse>'
                     f'<specular>0.1 0.1 0.1 1</specular></material></visual>\n')

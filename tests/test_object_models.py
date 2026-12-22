@@ -62,3 +62,11 @@ def test_model_name_rejects_unknown_colours():
     with pytest.raises(KeyError):
         OM.model_name("can", "purple")
     assert OM.model_name("chair") == "chair_brown"
+
+
+@pytest.mark.parametrize("cls,color,name", OM.all_models(), ids=[m[2] for m in OM.all_models()])
+def test_no_mesh_collisions(cls, color, name):
+    """INC-2026-12-22-03: a mesh collision (generated traffic cone) segfaulted gz-sim (DART/ODE OdeMesh::fillArrays)."""
+    m = ET.parse(OM.MODELS / name / "model.sdf").getroot()
+    for c in m.iter("collision"):
+        assert c.find(".//mesh") is None, name
