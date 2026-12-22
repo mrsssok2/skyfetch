@@ -500,3 +500,29 @@ straight line from room D to room C **through the C-D wall** (out 2.82 m and car
 d1-d3 never showed this because their targets were in mapped rooms.
 **d6 red mini_toolbox (2.8, 5.2): NOT RUN** (the same route bug can hit any target found before the rooms between
 are mapped).
+
+### 5.23 After INC-2026-12-22-01: d5 reruns (2026-12-22; GAZEBO, n=1 each) — STOPPED by a safety violation
+Code: commit e3dce0d (option b `explore_until_hexapod_path`, `ugv_unknown_blocked`, `ugv_lidar_stop_guard`; all forced
+on by s5c_chain.sh), then cab4bf2. MOCK first: d5 reproduced in the mock (its route crosses the C-D wall too; the mock
+teleports through walls, so it had passed); with the flags every MOCK dev scenario (d1-d6) passes, 0 guard stops;
+the guard alone stops d5 0.394 m before the wall (footprint 0.34). Route check: 0.3-0.8 s of planning on the host ->
+runs in a worker thread in mission_node.
+
+**Run 045259:** drone FOUND, estimate 0.017 m, pad 0.032 m, touchdown 0.248 m/s, uav_ugv min 1.554 m, 0 contacts,
+setpoint gap 0.316 s (node wall 0.161 s); route check: known at the confirmation (1 check); 92 detections (6 true,
+86 false; **1 false of the asked class + colour**, the first so far; the estimate was still right); IMU gaps search
+26.0 / 8.7 per min (> 12 / > 20 ms), return/landing 2.3 / 0.0; WSL peak 2520 MB. **Hexapod phase crashed at the
+first step**: `GazeboPort.scan` (latest scan attribute) shadowed the new `scan()` method. Fixed (`own_scan`) + a test
+that finds attributes shadowing methods (it flags the old file).
+
+**Run 050236: SAFETY VIOLATION, mission stopped.** uav_ugv distance **1.486 m** (ground truth; PX4 estimate 1.494) <
+1.5 m while airborne in EXPLORE_GO at 106.75 s; never-monitor -> emergency land 0.68 m from the pad; no hexapod phase;
+0 contacts; ABORTED reported (no false claim); WSL peak 2456 MB.
+**Cause (PX4 log, confirmed mechanism):** the explorer's goals in room A near the pad were (1.40, 1.44) and
+(1.51, 1.47), **1.611 m** from the hexapod stand-in at home: the planner keep-out is 1.5 + keepout_margin 0.15 =
+1.65 m but is applied on 0.1 m grid cells, so a goal can sit ~0.04-0.07 m inside it. The drone was moving towards
+the stand-in at 0.24 m/s when the setpoint changed and **overshot 0.117 m** towards it. Earlier runs' minima
+(1.544-1.588 m) show this margin was nearly used up before. Not related to today's flags (the route check never ran:
+no confirmation yet). **Not fixed: the user's decision** (the 1.5 m rule stays; options: a larger planner margin for
+people / hexapod discs covering grid rounding + measured overshoot, an exact-distance setpoint check, and/or a speed
+limit near keep-out discs). d6 NOT RUN.
