@@ -6,6 +6,12 @@ from __future__ import annotations
 
 import math
 import subprocess
+import threading
+
+
+def background(fn, *a):
+    """Subprocess calls (gz, px4-param) never run in the control thread: the setpoint stream must not stall."""
+    threading.Thread(target=fn, args=a, daemon=True).start()
 
 PX4_BUILD = "/opt/px4/build/px4_sitl_default"
 WORLD = "skyfetch_lab"
@@ -50,12 +56,10 @@ class NodeApi:
         self.n.stop_stream()                       # our node stops sending; PX4's own failsafe is under test
 
     def move_person(self, x, y):
-        ok = set_pose("mannequin", x, y)
-        self.n.case_log.append(("move_mannequin", ok))
+        background(lambda: self.n.case_log.append(("move_mannequin", set_pose("mannequin", x, y))))
 
     def set_battery(self, pct):
-        set_px4_battery(pct)
-        self.n.case_log.append(("set_battery", True))
+        background(lambda: (set_px4_battery(pct), self.n.case_log.append(("set_battery", pct))))
 
     def takeoff(self):
         self.n.mission.takeoff()

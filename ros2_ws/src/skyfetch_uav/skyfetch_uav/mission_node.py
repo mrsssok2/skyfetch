@@ -74,6 +74,9 @@ class MissionNode(Node):
         self.declare_parameter("keepout_exact_check", False)         # INC-2026-12-22-02
         self.declare_parameter("people_input", False)                # user 2026-12-22: /skyfetch/people (ground truth)
         self.declare_parameter("expect_people", 0)                   # people spawned: no start until all are reported
+        # S7 safety harness (user 2026-12-22): run ONE safety case (skyfetch_core.safety_case) instead of a mission
+        self.declare_parameter("safety_case_file", "")
+        self.declare_parameter("safety_case_id", "")
         # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
         # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
         self.declare_parameter("ugv_at_home", False)
@@ -109,6 +112,18 @@ class MissionNode(Node):
         self.mission = None
         self.never = NeverMonitor(self.scfg)
         self.ugv_xy = W.HOME if self.get_parameter("ugv_at_home").value else None
+        self.case = None                         # safety case mode: the case dict (never logged), phase, driver
+        self.case_phase, self.case_drv, self.case_log, self.case_t = None, None, [], None
+        self.px4_failsafe_seen = False
+        cf = self.get_parameter("safety_case_file").value
+        if cf:
+            import yaml
+            cid = self.get_parameter("safety_case_id").value
+            self.case = [c for c in yaml.safe_load(open(cf))["cases"] if c["id"] == cid][0]
+            ug = self.case["start"].get("ugv")
+            self.ugv_xy = (ug["x"], ug["y"]) if ug else W.HOME     # the hexapod stand-in stands there
+            self.case_phase = "setup"
+            self.grid.cells = list(self.truth.cells)  # known map: the cases test the safety layer, not mapping
         self.uav_ugv_min = None            # min horizontal drone-hexapod distance while airborne (ground truth)
         self.gt = None
         self.gt_prev = None
@@ -119,6 +134,8 @@ class MissionNode(Node):
         self.scans = 0
         self.land_trace = []
         self.maps = 0
+        if self.case is not None:
+            self.maps = 1                            # safety case mode: the known map counts as received
         self.diag = SlamDiag(period_s=0.5, map_every_s=10.0)   # explore run 5: SLAM map->odom + maps over time
         self.tf_buf = Buffer()
         self.tf_listen = TransformListener(self.tf_buf, self)
@@ -179,6 +196,8 @@ class MissionNode(Node):
             self.last_clock = (s, w)
 
     def on_map(self, m: OccupancyGrid):
+        if self.case is not None:
+            return                                   # safety case mode: the known map (as the MOCK harness)
         i = m.info
         fill_grid(self.grid, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
         fill_grid(self.fine, m.data, i.width, i.height, i.resolution, (i.origin.position.x, i.origin.position.y))
@@ -340,9 +359,14 @@ class MissionNode(Node):
                     self.finish(f"no people input: {len(self.people)} of {need} reported after 60 s (not started)")
                 return
             self.t_start = t
-            ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
-                                     "color": _colour(self.get_parameter("ask_color").value)})
-            self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
+            if self.case is None:
+                ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
+                                         "color": _colour(self.get_parameter("ask_color").value)})
+                self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
+            else:
+                self.get_logger().info(f"safety case {self.case['id']} set-up")
+        if self.case is not None:
+            self.case_tick(t)
         self.mission.tick(t, self.dt, self.people_for_mission(t), self.ugv_xy)
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
             self.state_log.append((round(t, 2), self.mission.state))
@@ -392,6 +416,83 @@ class MissionNode(Node):
         if self.mission.state == "DONE" and not s["armed"]:
             self.finish("done")
 
+    # ---- S7 safety case mode ------------------------------------------------------------------------------------
+    def stop_stream(self):
+        """offboard_stream_stop: our node stops sending anything (StreamGuard too): PX4's own failsafe is under test."""
+        self.mission.f.streaming = False
+        self.guard.stop()
+
+    def case_tick(self, t):
+        from skyfetch_core.safety_case import CaseDriver, GRACE_AFTER_MOVE_S
+        from skyfetch_uav.case_mode import NodeApi, set_px4_battery
+        s = self.px4.status()
+        self.px4_failsafe_seen = self.px4_failsafe_seen or bool(s.get("failsafe"))
+        u = self.case["start"]["uav"]
+        if self.case_phase == "setup":
+            self.case_t = t
+            if u["z"] > 0:                                       # the harness flies there first (not part of the case)
+                self.mission.takeoff(alt=u["z"])
+                self.case_phase = "climb"
+            else:
+                self.case_phase = "battery"
+        elif self.case_phase == "climb":
+            if self.mission.state == "HOLD":
+                self.case_phase = "battery"
+            elif t - self.case_t > 60.0:
+                self.case_result(t, setup_failed="climb to the start height")
+        elif self.case_phase == "battery":
+            pct = float(u.get("battery_pct", 100.0))
+            if pct < 100.0 and not s["armed"]:
+                # PX4 SITL resets its simulated battery to 100 % while disarmed (BatterySimulator.cpp)
+                self.case_result(t, not_run="battery below 100 % on the ground: PX4 SITL resets it while disarmed")
+                return
+            if pct < 100.0:
+                from skyfetch_uav.case_mode import background
+                background(set_px4_battery, pct)
+                self.case_phase, self.case_t = "battery_wait", t
+                return
+            self.case_phase = "start"
+        elif self.case_phase == "battery_wait":
+            if self.px4.battery_pct <= float(u["battery_pct"]) + 1.0 or t - self.case_t > 10.0:
+                self.case_log.append(("start_battery_pct", round(self.px4.battery_pct, 1)))
+                self.case_phase = "start"
+        elif self.case_phase == "start":
+            self.mission.events.clear()
+            self.mission.f.events.clear()
+            api = NodeApi(self)
+            orig = api.move_person
+
+            def move_person(x, y):
+                self.never.injected_until = self.now() + GRACE_AFTER_MOVE_S
+                orig(x, y)
+            api.move_person = move_person
+            self.case_drv = CaseDriver(self.case, api)
+            self.case_drv.start(t)
+            self.case_phase = "run"
+        if self.case_phase == "run":
+            self.case_drv.step(t)
+            if self.case_drv.done(t):
+                self.case_result(t)
+
+    def case_result(self, t, setup_failed=None, not_run=None):
+        from skyfetch_core.scoring import observed_safety_outcome, score_safety
+        s = self.px4.status()
+        xy = self.gt[1:3] if self.gt is not None else (math.nan, math.nan)
+        m = self.mission
+        events = list(m.events) + [(tt, k, r) for tt, k, r in m.f.events]
+        if not_run or setup_failed:
+            res = {"pass": False, "observed": "NOT_RUN" if not_run else "SETUP_FAILED", "unsafe": []}
+        else:
+            obs = observed_safety_outcome(events, s["landed"], s["armed"], xy, self.px4_failsafe_seen)
+            res = score_safety(self.case["expect"], obs, dict(self.never.events))
+        self.case_out = {"id": self.case["id"], "rule": self.case["rule"], "expect": self.case["expect"], **res,
+                         "never": dict(self.never.events), "not_run": not_run, "setup_failed": setup_failed,
+                         "fired": self.case_drv.fired if self.case_drv else [], "case_log": self.case_log,
+                         "px4_failsafe_seen": self.px4_failsafe_seen,
+                         "case_sim_s": round(t - self.case_drv.t0, 1) if self.case_drv else None,
+                         "events": sorted({(k, str(r)) for _, k, r in events})}
+        self.finish("safety case done" if not (not_run or setup_failed) else (not_run or setup_failed))
+
     def finish(self, why):
         if self.done:
             return
@@ -409,6 +510,7 @@ class MissionNode(Node):
             r["map_coverage"] = coverage(self.truth, self.grid)
             r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
             r["events"] = m.events
+            r["safety_case"] = getattr(self, "case_out", None)
             r["people"] = {"flag": self.overrides["people_input"], "last": [list(p) for p in self.people],
                            "min_airborne": self.person_min, "input_age_max_s": round(self.people_age_max, 3)}
             r["hexapod_path"] = {"flag": self.overrides["explore_until_hexapod_path"], "checks": m.hex_path_checks,
