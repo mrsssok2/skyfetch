@@ -36,6 +36,7 @@ class MockSim:
         self.start_xy = [(o["x"], o["y"]) for o in self.objects]
         self.people = [tuple(mannequin)] if mannequin else []
         self.people_age_fixed = None             # tests: a fixed people-input age (None = always fresh)
+        self.vision_override = None              # tests: (height, vz) the vision source reports
         self.safety = SafetyFilter(self.scfg)
         self.px4 = Px4Mock(frames.enu_to_ned((uav_xy[0], uav_xy[1], 0.0)), battery_pct=battery)
         self.flight = Flight(self.px4, self.safety, self.cfg, overrides=overrides)
@@ -82,7 +83,9 @@ class MockSim:
     def step(self) -> None:
         st = self.flight.state()
         ugv_xy = self.ugv.xy
-        self.mission.tick(self.t, DT, self.people, ugv_xy, people_age=self.people_age_fixed)
+        st0 = self.flight.state()
+        vis = self.vision_override if self.vision_override is not None else (st0.z, st0.vz)
+        self.mission.tick(self.t, DT, self.people, ugv_xy, people_age=self.people_age_fixed, vision=vis)
         self.px4.step(self.t, DT)
         self.ugv.step(DT)
         st = self.flight.state()

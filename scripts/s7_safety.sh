@@ -117,7 +117,7 @@ for ID in $IDS; do
        -p door_align_crossing:=true -p surface_clearance_planning:=true -p door_passage_edges:=true \
        -p yolo_detector:=true -p low_obstacle_layer:=true -p vision_heading_detections:=true -p yaw_rate_cap:=true \
        -p detector_stop_on_return:=true -p explore_until_hexapod_path:=true -p keepout_exact_check:=true \
-       -p people_input:=true -p expect_people:=$EXPECT_PEOPLE" > "$cd_/run.log" 2>&1
+       -p people_input:=true -p landing_rate_guard:=true -p expect_people:=$EXPECT_PEOPLE" > "$cd_/run.log" 2>&1
     set -e
   else
     echo '{"safety_case": null, "why": "PX4 not ready"}' > "$cd_/explore.json"

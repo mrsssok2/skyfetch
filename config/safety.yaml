@@ -50,6 +50,9 @@ landing:
   descent_fast_mps: 0.3     # down to descent_switch_m ...
   descent_switch_m: 0.15
   descent_slow_mps: 0.12    # ... then this
+  guard_alt_m: 0.5          # INC-2026-12-22-12, flag landing_rate_guard: below this true height (vision) ...
+  guard_descent_mps: 0.25   # ... a vision-measured descent faster than this stops the descent (hold, no climb) ...
+  guard_hold_s: 2.0         # ... and the landing restarts once the measured rate has been settled this long
   abort_hover_min_alt_m: 0.3
 
 payload:

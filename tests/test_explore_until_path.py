@@ -98,3 +98,13 @@ def test_background_runner_gives_the_same_outcome():
         S.MockSim.__init__ = real_init
         ex.shutdown()
     assert drone["result"] == "FOUND" and "hexapod_path_known" in kinds(sim.mission)
+
+
+def test_no_goal_snapshot_has_the_explorer_state(monkeypatch):
+    """d2 2026-12-22: when the explorer gives up, the snapshot holds map, frontiers, blacklist, escape start, portals."""
+    from skyfetch_core import mission as MI
+    monkeypatch.setattr(MI.Mission, "_explore_goal", lambda self, xy: None)
+    sim, drone = drone_phase(DEV2["d5_mini_cone"], overrides={"door_passage_edges": True, "door_align_crossing": True})
+    snaps = [s for s in sim.mission.snapshots if s["why"] == "no reachable goal"]
+    assert snaps and {"frontiers", "explorer_blacklist", "maps"} <= set(snaps[0])
+    assert "escape_start" in snaps[0] or "door_graph_error" in snaps[0]

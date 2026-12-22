@@ -34,3 +34,13 @@ def test_px4_limits_match_safety_yaml():
     assert p["MPC_Z_VEL_MAX_DN"] <= s["speed"]["max_down_mps"]
     assert p["MPC_LAND_SPEED"] < s["landing"]["touchdown_max_mps"]
     assert p["MPC_LAND_SPEED"] <= p["MPC_Z_VEL_MAX_DN"]
+
+
+def test_indoor_height_from_vision_only():
+    """INC-2026-12-22-12 (d3 touchdown 0.364 m/s): EKF2's height lagged the truth by 0.18 m with IMU gaps; vision height
+    was fused at sigma 0.1 m (EKF2_EVP_NOISE default floor) and baro height was fused too. User 2026-12-22: baro height
+    OFF indoors, vision the primary height reference with a stronger weight."""
+    p = load_yaml("px4_params.yaml")["params"]
+    assert p["EKF2_BARO_CTRL"] == 0
+    assert p["EKF2_HGT_REF"] == 3 and p["EKF2_EV_CTRL"] & 2          # vision height fused and the reference
+    assert 0.01 <= p["EKF2_EVP_NOISE"] <= 0.03                       # PX4 min 0.01; was the default 0.1

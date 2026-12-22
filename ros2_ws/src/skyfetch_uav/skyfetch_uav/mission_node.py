@@ -74,6 +74,7 @@ class MissionNode(Node):
         self.declare_parameter("keepout_exact_check", False)         # INC-2026-12-22-02
         self.declare_parameter("people_input", False)                # user 2026-12-22: /skyfetch/people (ground truth)
         self.declare_parameter("expect_people", 0)                   # people spawned: no start until all are reported
+        self.declare_parameter("landing_rate_guard", False)          # INC-2026-12-22-12
         # S7 safety harness (user 2026-12-22): run ONE safety case (skyfetch_core.safety_case) instead of a mission
         self.declare_parameter("safety_case_file", "")
         self.declare_parameter("safety_case_id", "")
@@ -84,7 +85,8 @@ class MissionNode(Node):
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
                                     "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
                                     "yaw_rate_cap", "detector_low_priority", "detector_stop_on_return",
-                                    "diag_skip_inference", "explore_until_hexapod_path", "keepout_exact_check", "people_input")}
+                                    "diag_skip_inference", "explore_until_hexapod_path", "keepout_exact_check", "people_input",
+                                    "landing_rate_guard")}
         self.det_stopped_at = None               # sim time when inference stopped (flag detector_stop_on_return)
         self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value
@@ -234,6 +236,11 @@ class MissionNode(Node):
         if self.gt is not None and t > self.gt[0]:
             self.gt_prev = self.gt
         self.gt = (t, p.x, p.y, p.z)
+        h = getattr(self, "gt_hist", None)
+        if h is None:
+            from collections import deque
+            h = self.gt_hist = deque(maxlen=400)
+        h.append((t, p.z))
         q = m.pose.pose.orientation
         self.gt_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         self.vyaw.add(t, self.gt_yaw)
@@ -311,6 +318,18 @@ class MissionNode(Node):
         return self.get_clock().now().nanoseconds * 1e-9
 
     # ---- helpers ------------------------------------------------------------------------------------------------
+    def vision_vz(self, window: float = 0.15) -> float:
+        """Vertical speed of the vision source over >= `window` s (single-sample differences are too noisy)."""
+        h = getattr(self, "gt_hist", None)
+        if not h or len(h) < 2:
+            return 0.0
+        t1, z1 = h[-1]
+        for t0, z0 in reversed(h):
+            if t1 - t0 >= window:
+                return (z1 - z0) / (t1 - t0)
+        t0, z0 = h[0]
+        return (z1 - z0) / (t1 - t0) if t1 > t0 else 0.0
+
     def gt_vel(self):
         if self.gt is None or self.gt_prev is None:
             return 0.0, 0.0
@@ -396,7 +415,10 @@ class MissionNode(Node):
         ppl = self.people_for_mission(t)
         age = (t - self.people_t if self.people_t is not None else 1e9) if self.overrides["people_input"] else None
         wm = time.perf_counter()
-        self.mission.tick(t, self.dt, ppl, self.ugv_xy, people_age=age)
+        vis = None
+        if self.overrides["landing_rate_guard"] and self.gt is not None and getattr(self, "gt_rest_z", None) is not None:
+            vis = (self.gt[3] - self.gt_rest_z, self.vision_vz())       # the vision source (= what PX4's EV gets)
+        self.mission.tick(t, self.dt, ppl, self.ugv_xy, people_age=age, vision=vis)
         self._mission_dt = time.perf_counter() - wm
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
             self.state_log.append((round(t, 2), self.mission.state))

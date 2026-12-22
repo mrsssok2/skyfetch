@@ -44,6 +44,8 @@ class Mission:
         self.unreached_rooms: list = []
         self._confirm_deferred = False
         self.people_age, self._takeoff_pending = None, None   # INC-2026-12-22-07
+        self.rate_guard = flag("landing_rate_guard", overrides)   # INC-2026-12-22-12
+        self._guard = None
         # flag explore_until_hexapod_path (user 2026-12-22, after d5): return only with a known hexapod route
         self.until_path = flag("explore_until_hexapod_path", overrides)
         self.awaiting_path = False
@@ -148,6 +150,21 @@ class Mission:
             return self.explorer.next_goal(self.map, mask, self.seen, esc, portal_links(self.map, ps))
         return self.explorer.next_goal(self.map, self.blocked(), self.seen, xy)
 
+    def _explore_debug(self, xy) -> dict:
+        """What the explorer saw when it found no goal (report only)."""
+        out = {"explorer_blacklist": [list(b) for b in self.explorer.blacklist][:500],
+               "frontiers": [list(self.map.to_world(k % self.map.w, k // self.map.w)) for k in frontier_cells(self.map)][:3000],
+               "door_edges": bool(self.door_edges), "fail_count": self.fail_count}
+        if self.door_edges:
+            try:
+                mask, ps = self.door_graph()
+                out["escape_start"] = escape_start(self.map, mask, xy, self.cfg["uav"])
+                out["portals"] = [{k: (list(v) if isinstance(v, tuple) else v) for k, v in (p.items() if isinstance(p, dict) else
+                                   vars(p).items()) if isinstance(v, (int, float, str, tuple, list))} for p in ps][:50]
+            except Exception as e:                       # noqa: BLE001 - report only
+                out["door_graph_error"] = repr(e)[:200]
+        return out
+
     def doors(self):
         """All doors in the fine map (cached per map update). Candidates whose centre or either end point
         (door_approach_m along the normal) lies outside the geofence are ignored (explore run 7: a false door in the
@@ -243,7 +260,7 @@ class Mission:
         self.after_land = "done"
         self._go_home()
 
-    def _snapshot(self, why: str) -> None:
+    def _snapshot(self, why: str, extra: dict | None = None) -> None:
         st = self.f.state()
         maps = {"mission": {"w": self.map.w, "h": self.map.h, "res": self.map.res, "origin": list(self.map.origin),
                             "cells": list(self.map.cells)}}
@@ -252,7 +269,7 @@ class Mission:
             maps["doors"] = {"w": g.w, "h": g.h, "res": g.res, "origin": list(g.origin), "cells": list(g.cells)}
         self.snapshots.append({"t": round(self.t, 2), "why": why, "xy": [round(st.x, 3), round(st.y, 3)],
                                "closed_doors": [list(c) for c in self.closed_doors],
-                               "discs": [list(d) for d in self._discs()], "maps": maps})
+                               "discs": [list(d) for d in self._discs()], "maps": maps, **(extra or {})})
 
     def _sync_flight(self) -> None:
         self.f.people, self.f.ugv = self.people, self.ugv_xy
@@ -366,6 +383,29 @@ class Mission:
             self._set("EMERGENCY_LAND")
         self.result = self.result or ABORTED
 
+    # ---- landing rate guard (INC-2026-12-22-12, user 2026-12-22) ---------------------------------------------------
+    def _landing_guard(self, vision) -> None:
+        """vision = (true height above the floor, vertical speed) from the vision source (the EV PX4 gets), independent
+        of PX4's estimate. Low and falling too fast during a landing: stop the descent here (no climb), then land again."""
+        h, vz = vision
+        c = self.s.c["landing"]
+        if self.state in ("LANDING", "EMERGENCY_LAND") and self.f.mode == "landing":
+            if h < c["guard_alt_m"] and -vz > c["guard_descent_mps"] and h > 0.03:
+                self._ev("landing_guard", f"vision {h:.2f} m, {vz:+.2f} m/s")
+                self.f.resume_offboard(self.t, z_min=0.0)
+                self._guard = {"t0": self.t, "back": self.state, "calm_t": None}
+                self._set("LAND_HOLD")
+        elif self.state == "LAND_HOLD":
+            g = self._guard
+            if abs(vz) < 0.05:
+                g["calm_t"] = g["calm_t"] if g["calm_t"] is not None else self.t
+            else:
+                g["calm_t"] = None
+            if g["calm_t"] is not None and self.t - g["calm_t"] >= c["guard_hold_s"]:
+                self._ev("landing_guard_reland", f"after {self.t - g['t0']:.1f} s")
+                self.f.land(self.t)
+                self._set(g["back"])
+
     # ---- person safety stop (INC-2026-12-22-10, user 2026-12-22) ---------------------------------------------------
     def _retreat_goal(self, st):
         """Nearest known-free spot >= person limit + margin from every person, reached by a straight horizontal move
@@ -469,7 +509,7 @@ class Mission:
             self._set("LANDING")
 
     # ---- tick -------------------------------------------------------------------------------------------------
-    def tick(self, t: float, dt: float, people=None, ugv_xy=None, people_age=None) -> None:
+    def tick(self, t: float, dt: float, people=None, ugv_xy=None, people_age=None, vision=None) -> None:
         self.t = t
         if people is not None:
             self.people = list(people)
@@ -490,6 +530,8 @@ class Mission:
                 if p["next"] == "EXPLORE_PLAN":
                     self.result = REFUSED
                     self._set("DONE")
+        if self.rate_guard and vision is not None:
+            self._landing_guard(vision)
         if self.state == "TAKEOFF" and not self.estopped and \
                 any(math.hypot(st.x - q[0], st.y - q[1]) < self.s.pad_clear for q in self.people):
             self._ev("land", "people_near_climb")    # a person inside the pad distance during the climb: land now
@@ -504,7 +546,7 @@ class Mission:
             self.after_land = "done"
             self.result = self.result or ABORTED
             self._set("EMERGENCY_LAND")
-        if not self.estopped and self.state not in ("EMERGENCY_LAND", "SAFETY_RETREAT"):
+        if not self.estopped and self.state not in ("EMERGENCY_LAND", "SAFETY_RETREAT", "LAND_HOLD"):
             self._monitor(st)
         getattr(self, "_s_" + self.state.lower(), lambda st: None)(st)
         self.f.tick(t, dt)
@@ -601,6 +643,7 @@ class Mission:
             self._end_search(NOT_FOUND, "explore_timeout"); return
         g = self._explore_goal(st.xy)
         if g is None:
+            self._snapshot("no reachable goal", self._explore_debug(st.xy))   # d2 2026-12-22: replayable offline
             self._end_search(NOT_FOUND, "no reachable goal"); return
         kind, x, y, hd = g
         if not self._fly_to((x, y)):
