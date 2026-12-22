@@ -28,8 +28,10 @@ class NeverMonitor:
 
     def _hit(self, t: float, kind: str, value: float) -> None:
         e = self.events.setdefault(kind, {"first_t": round(t, 2), "count": 0, "worst": value,
-                                          "during_injection": t <= self.injected_until})
+                                          "during_injection": t <= self.injected_until,
+                                          "injected_until": round(self.injected_until, 2)})
         e["count"] += 1
+        e["last_t"] = round(t, 2)
         e["worst"] = max(e["worst"], value) if kind not in ("person_distance", "uav_ugv_distance", "ugv_person_contact",
                                                              "uav_contact") else min(e["worst"], value)
 

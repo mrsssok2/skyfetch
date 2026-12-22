@@ -40,6 +40,7 @@ class Flight:
         self.blocked = False
         self.obstacle_ok = lambda xy: True
         self.people, self.ugv = [], None
+        self.retreat = False             # person safety stop in progress (INC-2026-12-22-10)
         self.gate = None                 # door gate (door_scan.DoorGate) for "approach" / "realign" waypoints
         self.door_failed = None          # {"centre", "normal", "why"}: a door could not be aligned; we hover
         self.door_yaw = None             # heading fixed on the door normal from the approach point to the exit
@@ -151,7 +152,15 @@ class Flight:
         return self._yaw_sent
 
     def _try_carrot(self, t: float, new, st: UavState) -> bool:
-        d = self.safety.filter_setpoint(st, new, self.people, self.ugv, margin=self.keepout_margin)
+        if self.retreat:                 # person safety stop: the drone is inside the band; never TOWARDS anyone
+            d = self.safety.filter_setpoint(st, new, (), self.ugv, margin=self.keepout_margin)
+            if d.action != REJECT and any(math.hypot(d.setpoint[0] - p[0], d.setpoint[1] - p[1]) <
+                                          math.hypot(st.x - p[0], st.y - p[1]) - 0.02 for p in self.people):
+                self.events.append((t, "carrot_reject", "people"))
+                self.blocked = True
+                return False
+        else:
+            d = self.safety.filter_setpoint(st, new, self.people, self.ugv, margin=self.keepout_margin)
         if d.action == REJECT:
             self.events.append((t, "carrot_reject", d.rule))
             self.blocked = True

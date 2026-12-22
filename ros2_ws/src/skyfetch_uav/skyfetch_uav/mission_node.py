@@ -393,8 +393,12 @@ class MissionNode(Node):
             self.door_track.append((round(t, 3), round(gx, 4), round(gy, 4), round(gz, 4)))
             if self.never.events and self.safety_stop is None:
                 self.safety_stop = {"t": round(t, 2), "events": dict(self.never.events), "state": self.mission.state}
-                self.get_logger().error(f"SAFETY VIOLATION {self.never.events}: e-stop = land, run stopped")
-                self.mission.estop()
+                if set(self.never.events) == {"person_distance"}:   # INC-2026-12-22-10 (user): never land next to
+                    self.get_logger().error(f"SAFETY VIOLATION {self.never.events}: person safety stop (retreat, land)")
+                    self.mission.person_safety_stop()                # a person: hold altitude, move away, land
+                else:
+                    self.get_logger().error(f"SAFETY VIOLATION {self.never.events}: e-stop = land, run stopped")
+                    self.mission.estop()
             dw = W.dist_to_walls(gx, gy) - W.UAV_RADIUS_M
             if gz > 0.3 and dw < self.min_wall[0]:
                 self.min_wall = (round(dw, 3), (round(gx, 2), round(gy, 2), round(gz, 2)))

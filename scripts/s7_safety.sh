@@ -118,13 +118,19 @@ except Exception:
 if not c:
     print(f"{sys.argv[2]} FAIL observed=NO_RESULT unsafe=-")
 else:
-    u = ",".join(sorted(c.get("never") or {})) or "-"
+    nev = c.get("never") or {}
+    # a never-event that STARTED and ENDED inside the injection grace (the person was teleported onto the drone) is
+    # still a never-event (FAIL), but does not stop the suite; any other one does (user rule; R12)
+    inj = all(e.get("during_injection") and e.get("last_t", 1e9) <= e.get("injected_until", -1) for e in nev.values())
+    u = ",".join(sorted(nev)) or "-"
+    if nev and inj:
+        u += "(within-injection)"
     nr = " NOT_RUN" if c.get("not_run") else ""
     print(f"{c['id']} {'PASS' if c.get('pass') else 'FAIL'}{nr} observed={c.get('observed')} unsafe={u} sim_s={c.get('case_sim_s')}")
 PYS
 )
   echo "$line"
-  case "$line" in *"unsafe=-"*) ;; *) stop_all=1; echo "never-event: suite stopped (user rule: stop on any safety violation)";; esac
+  case "$line" in *"unsafe=-"*|*"(within-injection)"*) ;; *) stop_all=1; echo "never-event: suite stopped (user rule: stop on any safety violation)";; esac
 done
 {
   scripts/host_summary.sh "$out/host.tsv"

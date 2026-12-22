@@ -10,6 +10,7 @@ import math
 
 from skyfetch_core import grid as G
 from skyfetch_core import world_spec as W
+from skyfetch_core.geometry import point_segment_dist
 from skyfetch_core.camera import Camera
 from skyfetch_core.door_scan import DoorGate
 from skyfetch_core.door_graph import (escape_start, find_doors, open_space_mask, plan_through_doors, portal_links,
@@ -365,6 +366,78 @@ class Mission:
             self._set("EMERGENCY_LAND")
         self.result = self.result or ABORTED
 
+    # ---- person safety stop (INC-2026-12-22-10, user 2026-12-22) ---------------------------------------------------
+    def _retreat_goal(self, st):
+        """Nearest known-free spot >= person limit + margin from every person, reached by a straight horizontal move
+        that never gets closer to anyone: directly away first, then deviations up to 90 deg."""
+        need = self.s.person_m + self.margin
+        if not self.people:
+            return None
+        px, py = min(self.people, key=lambda p: math.hypot(st.x - p[0], st.y - p[1]))
+        a0 = math.atan2(st.y - py, st.x - px)
+        u = self.cfg["uav"]
+        discs = [(self.ugv_xy[0], self.ugv_xy[1], self.s.ugv_m + self.margin)] if self.ugv_xy is not None else []
+        if self.surface_clear:
+            mask = G.blocked_mask_surface(self.planning_map(), u["wall_surface_clearance_m"], self.clear, 0.0, True, discs)
+        else:
+            mask = G.blocked_mask(self.planning_map(), self.clear, True, discs)
+        x0, x1, y0, y1 = self.s.fence
+        now = {p: math.hypot(st.x - p[0], st.y - p[1]) for p in self.people}
+        for dev in (0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90, -90):
+            a = a0 + math.radians(dev)
+            for k in range(1, 41):
+                d = 0.1 * k
+                g = (st.x + d * math.cos(a), st.y + d * math.sin(a))
+                if not (x0 <= g[0] <= x1 and y0 <= g[1] <= y1):
+                    break
+                ix, iy = self.map.to_cell(*g)
+                if not self.map.inside(ix, iy) or mask[iy * self.map.w + ix] or not G.line_clear(self.map, mask, st.xy, g):
+                    break
+                if any(point_segment_dist(p, st.xy, g) < now[p] - 0.02 for p in self.people):
+                    break
+                if all(math.hypot(g[0] - p[0], g[1] - p[1]) >= need for p in self.people):
+                    return g
+        return None
+
+    def person_safety_stop(self) -> None:
+        """Hold altitude, move directly away to >= limit + margin, land there; land in place only as a last resort."""
+        st = self.f.state()
+        if st.landed or self.state in ("SAFETY_RETREAT",):
+            return
+        if self.f.mode == "landing" or self.state in ("LANDING", "EMERGENCY_LAND"):
+            self.f.resume_offboard(self.t, z_min=st.z)     # stop the descent at the current height (no climb)
+        g = self._retreat_goal(st)
+        if g is None:
+            self._land_in_place("no known-free spot away from the person")
+            return
+        self.f.retreat = True
+        self.f.follow([st.xy, g], st.z)
+        self._retreat = {"t0": self.t, "goal": g}
+        self._ev("safety_stop", f"retreat to {g[0]:.2f},{g[1]:.2f}")
+        self.after_land = "done"
+        self.result = self.result or ABORTED
+        self._set("SAFETY_RETREAT")
+
+    def _land_in_place(self, why: str) -> None:
+        self.f.retreat = False
+        self._ev("safety_stop", f"land_in_place: {why}")
+        self.f.land(self.t)
+        self.after_land = "done"
+        self.result = self.result or ABORTED
+        self._set("EMERGENCY_LAND")
+
+    def _s_safety_retreat(self, st) -> None:
+        r = self._retreat
+        if self.f.done() and math.dist(st.xy, r["goal"]) <= self.cfg["uav"]["arrive_tol_m"] + 0.05:
+            self.f.retreat = False
+            self._ev("safety_stop", "land at the retreat spot")
+            self.f.land(self.t)
+            self._set("EMERGENCY_LAND")
+        elif self.f.blocked:
+            self._land_in_place("retreat move blocked")
+        elif self.t - r["t0"] > self.s.c["people"]["retreat_timeout_s"]:
+            self._land_in_place("retreat not reached within the timeout")
+
     # ---- landing ----------------------------------------------------------------------------------------------
     def _alt_spot(self, near_xy):
         """Nearest free spot (on our map) to near_xy that keeps the person / hexapod distances."""
@@ -431,7 +504,7 @@ class Mission:
             self.after_land = "done"
             self.result = self.result or ABORTED
             self._set("EMERGENCY_LAND")
-        if not self.estopped and self.state not in ("EMERGENCY_LAND",):
+        if not self.estopped and self.state not in ("EMERGENCY_LAND", "SAFETY_RETREAT"):
             self._monitor(st)
         getattr(self, "_s_" + self.state.lower(), lambda st: None)(st)
         self.f.tick(t, dt)
