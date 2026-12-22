@@ -25,7 +25,7 @@ def cpus(spec):
 
 
 def lines(script, needle):
-    return [ln for ln in (REPO_ROOT / "scripts" / script).read_text().splitlines() if needle in ln]
+    return [ln for ln in (REPO_ROOT / "scripts" / script).read_text().splitlines() if needle in ln and "pgrep" not in ln]
 
 
 def test_s3_run_pins_both_sides():
