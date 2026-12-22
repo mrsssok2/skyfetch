@@ -5,4 +5,5 @@ setup(name="skyfetch_uav", version="0.1.0", packages=["skyfetch_uav"],
                   ("share/skyfetch_uav", ["package.xml"])],
       install_requires=["setuptools"], zip_safe=True,
       entry_points={"console_scripts": ["ev_bridge = skyfetch_uav.ev_bridge:main",
-                                        "mission_node = skyfetch_uav.mission_node:main"]})
+                                        "mission_node = skyfetch_uav.mission_node:main",
+                                        "people_gt = skyfetch_uav.people_gt:main"]})

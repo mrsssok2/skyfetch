@@ -37,6 +37,7 @@ def make_handoff(drone: dict, ask: dict) -> dict:
     t = drone.get("target") or {}
     return {"result": drone["result"], "ask": {"class": ask["class"], "color": ask.get("color")},
             "estimate": t.get("estimate_xy"), "map": drone["map"], "low_cells": drone.get("low_cells") or [],
+            "people": drone.get("people") or [],
             "drone": {"xy": drone["drone_xy"], "landed": bool(drone["landed"]), "armed": bool(drone["armed"])}}
 
 
@@ -49,8 +50,10 @@ def may_move(h: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None, unknown_blocked: bool = False) -> list[bool]:
-    """unknown_blocked (flag ugv_unknown_blocked): unknown cells count as walls, with the same clearance."""
+def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None, unknown_blocked: bool = False,
+                        people: bool = False) -> list[bool]:
+    """unknown_blocked (flag ugv_unknown_blocked): unknown cells count as walls, with the same clearance.
+    people (flag people_input): a disc of ugv.person_keepout_m around every person in the handoff."""
     c, u = cfg["fetch_chain"], cfg["ugv"]
     if unknown_blocked:
         g2 = g.copy()
@@ -63,6 +66,8 @@ def blocked_for_hexapod(g: G.Grid, h: dict, cfg: dict, exclude_xy=None, unknown_
         if math.hypot(x - W.HOME[0], y - W.HOME[1]) <= c["self_exclude_m"]:
             continue                                  # the hexapod itself, seen by the drone while standing at home
         discs.append((x, y, c["low_keepout_m"]))
+    if people:
+        discs += [(p[0], p[1], u["person_keepout_m"]) for p in h.get("people") or []]
     return G.blocked_mask(g, u["clearance_m"], unknown_blocked=False, discs=discs)
 
 
@@ -178,6 +183,7 @@ class Chain:
         self.wrist_yaw = flag("ugv_wrist_yaw", overrides=flags)              # toolbox handle yaw + re-view
         self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)
+        self.people = flag("people_input", overrides=flags)                    # person discs from the handoff
         self.guard = None                                                      # own-lidar stop guard (user 2026-12-22)
         if flag("ugv_lidar_stop_guard", overrides=flags):
             from skyfetch_core.config import safety
@@ -338,7 +344,7 @@ class Chain:
         self.cls = h["ask"]["class"]
         est = tuple(h["estimate"])
         g = grid_from(h["map"])
-        blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est, unknown_blocked=self.unknown_blocked)
+        blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est, unknown_blocked=self.unknown_blocked, people=self.people)
         x0, y0, yaw0 = self.p.pose()
         self._phase("nav_out")
         so = standoff(g, blocked, (x0, y0), est, self.cls, doors_u=self.doors_u)
@@ -383,7 +389,7 @@ class Chain:
         self._m0 = self.p.measure()
         self._phase("carry")
         x, y, yaw = self.p.pose()
-        blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y), unknown_blocked=self.unknown_blocked)
+        blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y), unknown_blocked=self.unknown_blocked, people=self.people)
         pose, pts = putdown_pose(g, blocked_c, (x, y), aim, yaw, doors_u=self.doors_u)
         if pose is None:
             return self._finish("FAILED_NO_PATH_HOME", "no route home on the drone's map")

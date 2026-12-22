@@ -20,7 +20,8 @@ FLAGS6 = {"door_align_crossing": True, "surface_clearance_planning": True, "door
 
 def drone_phase(sc: dict, seed: int = 0, overrides=None):
     objs = ([_place(sc["target"])] if sc.get("target") else []) + [_place(d) for d in sc.get("distractors") or []]
-    sim = MockSim(objs, seed=seed, overrides=overrides)
+    man = sc.get("mannequin")
+    sim = MockSim(objs, (man["x"], man["y"]) if man else None, seed=seed, overrides=overrides)
     m = sim.mission
     m.ugv_client = None                                  # phase split: no ground robot in this phase (it stands at home)
     sim.step()
@@ -35,7 +36,8 @@ def drone_phase(sc: dict, seed: int = 0, overrides=None):
         low = [[*lg.to_world(k % lg.w, k // lg.w), round(m.low.height.get(k, 0.0), 3)] for k in m.low.recorded()]
     drone = {"result": m.result, "target": {"estimate_xy": None if m.target is None else [float(v) for v in m.target.mean[:2]]},
              "map": {"w": g.w, "h": g.h, "res": g.res, "origin": list(g.origin), "cells": list(g.cells)},
-             "low_cells": low, "drone_xy": [st.x, st.y], "landed": st.landed, "armed": st.armed}
+             "low_cells": low, "drone_xy": [st.x, st.y], "landed": st.landed, "armed": st.armed,
+             "people": [list(p) for p in sim.people] if (overrides or {}).get("people_input") else []}
     return sim, drone
 
 
@@ -52,6 +54,7 @@ class MockPort:
         self.held, self.held_b = None, None
         self.drop_after, self.n_hold_steps = drop_after_steps, 0
         self.picked, self.teleports, self.min_obj_gap = [], 0, math.inf
+        self.people, self.min_person_gap = [], math.inf        # true people (report: hexapod footprint to the person)
         self.fingers_lie, self.knock, self.blind, self.confirm_tol = fingers_lie, knock_on_release, blind_wrist, confirm_tol
         self.dropped = False
         self.door_kick = door_kick_m                       # sideways settle each time the robot stands (test)
@@ -70,6 +73,8 @@ class MockPort:
     def teleport(self, x, y, yaw):
         self.x, self.y, self.yaw = x, y, yaw
         self.teleports += 1
+        for p in self.people:
+            self.min_person_gap = min(self.min_person_gap, math.hypot(p[0] - x, p[1] - y) - T.FOOT_R)
         for o in self.objects:                                # distractors only (not the asked object)
             if not (o["class"] == self.cls and (not self.color or o.get("color") == self.color)):
                 self.min_obj_gap = min(self.min_obj_gap, math.hypot(o["x"] - x, o["y"] - y) - T.FOOT_R)
@@ -251,6 +256,7 @@ def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, dr
     h = FC.make_handoff(drone, sc["ask"])
     kw = dict({"drop_after_steps": drop_after_steps}, **(port_kw or {}))
     port = MockPort(sim.objects, sc["ask"]["class"], sc["ask"].get("color"), **kw)
+    port.people = list(sim.people)
     rec = FC.Chain(port, sim.cfg, flags=ov).run(h)
     reported = FETCHED if rec["result"] == "DELIVERED" else rec["result"]
     tgt = (sim.objects[0]["x"], sim.objects[0]["y"]) if sc.get("target") else None
@@ -261,7 +267,7 @@ def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, dr
     return {"id": sc["id"], "expect": sc["expect"], "reported": reported, **score, "drone_result": drone["result"],
             "chain": rec, "putdown_err_m": None if tgt is None else round(math.hypot(tgt[0] - W.HOME[0], tgt[1] - W.HOME[1]), 3),
             "drone_sim_s": round(sim.t, 1), "hexapod_sim_s": round(port.t, 1), "never": sim.never.events,
-            "min_obj_gap_m": round(port.min_obj_gap, 3), "picked": port.picked, "wall_s": round(time.time() - t0, 2)}
+            "min_obj_gap_m": round(port.min_obj_gap, 3), "min_person_gap_m": round(port.min_person_gap, 3), "picked": port.picked, "wall_s": round(time.time() - t0, 2)}
 
 
 FETCHED = FC.FETCHED

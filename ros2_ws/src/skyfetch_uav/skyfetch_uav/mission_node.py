@@ -20,7 +20,7 @@ import time
 
 import rclpy
 import rclpy.time
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import PoseArray, TransformStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 from sensor_msgs.msg import Image, LaserScan
 from rclpy.node import Node
@@ -72,6 +72,8 @@ class MissionNode(Node):
         self.declare_parameter("diag_skip_inference", False)         # DIAGNOSTIC ONLY (run A)
         self.declare_parameter("explore_until_hexapod_path", False)  # user 2026-12-22 option (b), after d5
         self.declare_parameter("keepout_exact_check", False)         # INC-2026-12-22-02
+        self.declare_parameter("people_input", False)                # user 2026-12-22: /skyfetch/people (ground truth)
+        self.declare_parameter("expect_people", 0)                   # people spawned: no start until all are reported
         # S5c phase split (flag ugv_fetch_chain, design.md §12.18): the hexapod stands at home during the drone phase;
         # the mission keeps the uav_ugv distance from it and the never-monitor checks it (ground truth)
         self.declare_parameter("ugv_at_home", False)
@@ -79,7 +81,7 @@ class MissionNode(Node):
                           for k in ("door_align_crossing", "surface_clearance_planning", "door_passage_edges",
                                     "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
                                     "yaw_rate_cap", "detector_low_priority", "detector_stop_on_return",
-                                    "diag_skip_inference", "explore_until_hexapod_path", "keepout_exact_check")}
+                                    "diag_skip_inference", "explore_until_hexapod_path", "keepout_exact_check", "people_input")}
         self.det_stopped_at = None               # sim time when inference stopped (flag detector_stop_on_return)
         self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value
@@ -138,6 +140,11 @@ class MissionNode(Node):
         self.create_subscription(Odometry, "/uav/gt_odom", self.on_gt, 20)
         self.create_subscription(Clock, "/clock", self.on_clock, 10)
         self.create_subscription(Contacts, "/skyfetch_lab/wall_contacts", self.on_contacts, 50)
+        # people from the simulator (people_gt node): ALWAYS for the never-monitor (scoring), into the mission only
+        # with flag people_input; the age of the last message is recorded (a stale input is reported)
+        self.person_min = None
+        self.people, self.people_t, self.people_age_max = [], None, 0.0
+        self.create_subscription(PoseArray, "/skyfetch/people", self.on_people, 5)
         # flag yolo_detector (S4): the real RGB-D camera + det_v32_s instead of the geometric camera
         self.det = None
         self.img = self.depth = None
@@ -241,6 +248,17 @@ class MissionNode(Node):
                                          "score": round(r["score"], 3), "est_xy": est,
                                          "drone": [round(v, 3) for v in pose[:3]]})
 
+    def on_people(self, m: PoseArray):
+        self.people = [(p.position.x, p.position.y) for p in m.poses]
+        self.people_t = self.now()
+
+    def people_for_mission(self, t):
+        if not self.overrides["people_input"]:
+            return []
+        if self.people_t is not None:
+            self.people_age_max = max(self.people_age_max, t - self.people_t)
+        return self.people
+
     def on_contacts(self, m):
         names = sorted({f"{c.collision1.name}|{c.collision2.name}" for c in m.contacts})
         if names:
@@ -316,18 +334,27 @@ class MissionNode(Node):
         if self.t_start is None:
             if self.maps == 0 or self.gt is None:
                 return                                   # wait for the first map + ground truth
+            need = int(self.get_parameter("expect_people").value)
+            if need and len(self.people) < need:         # never fly while a spawned person is not seen by the input
+                if t > 60.0:
+                    self.finish(f"no people input: {len(self.people)} of {need} reported after 60 s (not started)")
+                return
             self.t_start = t
             ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
                                      "color": _colour(self.get_parameter("ask_color").value)})
             self.get_logger().info(f"mission started (explore; fetch accepted={ok})")
-        self.mission.tick(t, self.dt, [], self.ugv_xy)
+        self.mission.tick(t, self.dt, self.people_for_mission(t), self.ugv_xy)
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
             self.state_log.append((round(t, 2), self.mission.state))
         if self.gt is not None:
             gx, gy, gz = self.gt[1:]
             vxy, vz = self.gt_vel()
             s = self.px4.status()
-            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], [], self.ugv_xy)
+            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], self.people, self.ugv_xy)
+            if self.people and s["armed"] and not s["landed"]:
+                dp = min(math.hypot(gx - p[0], gy - p[1]) for p in self.people)
+                if self.person_min is None or dp < self.person_min[0]:
+                    self.person_min = (round(dp, 3), round(t, 2), self.mission.state)
             if self.ugv_xy is not None and s["armed"] and not s["landed"]:
                 d = math.hypot(gx - self.ugv_xy[0], gy - self.ugv_xy[1])
                 if self.uav_ugv_min is None or d < self.uav_ugv_min[0]:
@@ -382,6 +409,8 @@ class MissionNode(Node):
             r["map_coverage"] = coverage(self.truth, self.grid)
             r["floor_seen_frac"] = round(len(m.seen & truth_free) / len(truth_free), 3)
             r["events"] = m.events
+            r["people"] = {"flag": self.overrides["people_input"], "last": [list(p) for p in self.people],
+                           "min_airborne": self.person_min, "input_age_max_s": round(self.people_age_max, 3)}
             r["hexapod_path"] = {"flag": self.overrides["explore_until_hexapod_path"], "checks": m.hex_path_checks,
                                  "events": [e for e in m.events if str(e[1]).startswith("hexapod_path")]}
             r["state_log"] = self.state_log

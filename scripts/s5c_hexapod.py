@@ -34,7 +34,8 @@ def handoff_from_drone_dir(d: str, ask: dict) -> dict:
     pe = j.get("px4_end") or {}
     drone = {"result": j["result"], "target": {"estimate_xy": (j.get("target") or {}).get("estimate_xy")},
              "map": j["maps"]["mission_0.1"], "low_cells": low, "drone_xy": pe.get("xy"),
-             "landed": pe.get("landed", False), "armed": pe.get("armed", True)}
+             "landed": pe.get("landed", False), "armed": pe.get("armed", True),
+             "people": ((j.get("people") or {}).get("last") or []) if (j.get("people") or {}).get("flag") else []}
     return FC.make_handoff(drone, ask)
 
 
@@ -199,7 +200,7 @@ def main():
     env = lambda k: os.environ.get(k, "false").lower() == "true"          # noqa: E731
     flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
              "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),
-             "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD")}
+             "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD"), "people_input": env("PEOPLE_INPUT")}
     rec = FC.Chain(port, cfg, flags=flags).run(h)
     rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0

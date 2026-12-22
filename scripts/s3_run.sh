@@ -77,11 +77,16 @@ fi
 if [ -n "${SCENARIO:-}" ]; then
   python3 - "$SCENARIO" > "$out/objects.tsv" <<'PY'
 import sys, yaml
+sys.path.insert(0, ".")
+from skyfetch_core.object_models import model_name
 sc = yaml.safe_load(open(sys.argv[1]))["scenarios"][0]
 objs = ([sc["target"]] if sc.get("target") else []) + list(sc.get("distractors") or [])
 for o in objs:
-    m = "chair_brown" if o["class"] == "chair" else f"small_{o['class']}_{o['color']}"
+    m = model_name(o["class"], o.get("color"))
     print(f"obj_{o['class']}_{o['color'] or 'none'}\t/home/ubuntu/skyfetch/sim/models/objects/{m}/model.sdf\t{o['x']}\t{o['y']}\t{o.get('yaw_deg', 0) * 3.141592653589793 / 180}")
+man = sc.get("mannequin")
+if man:                                     # the person (user 2026-12-22): named mannequin (people_gt picks it up)
+    print(f"mannequin\t/home/ubuntu/skyfetch/sim/models/objects/mannequin/model.sdf\t{man['x']}\t{man['y']}\t{man.get('yaw_deg', 0) * 3.141592653589793 / 180}")
 a, t = sc["ask"], sc.get("target")
 args = f"-p ask_class:={a['class']} -p ask_color:={a.get('color') or 'none'}"   # null -> 'none' (rcl refuses an empty value)
 if t:
@@ -112,6 +117,10 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/m
      /skyfetch_lab/wall_contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
+EXPECT_PEOPLE=$(grep -c '^mannequin' "$out/objects.tsv" 2>/dev/null) || EXPECT_PEOPLE=0   # spawned people: the node waits for them
+# people (flag people_input, user 2026-12-22): every model pose -> people_gt -> /skyfetch/people (ground truth)
+dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V > $cin/bridge_pose.log 2>&1"
+dxd "$WS && ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
 dxd "gz topic -e -t /skyfetch_lab/wall_contacts > $cin/contacts.txt 2>&1"
 dxd "mkdir -p /opt/px4/build/px4_sitl_default/rootfs && cd /opt/px4/build/px4_sitl_default/rootfs && \
      PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=$WORLD PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_NAME=$UAV PX4_UXRCE_DDS_NS=uav \
@@ -181,7 +190,7 @@ else
      -p yolo_detector:=${YOLO:-false} -p low_obstacle_layer:=${LOW_OBST:-false} \
      -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} \
      -p detector_low_priority:=${DET_LOWPRIO:-false} -p detector_stop_on_return:=${DET_STOP_RETURN:-false} \
-     -p explore_until_hexapod_path:=${UNTIL_HEX_PATH:-false} -p keepout_exact_check:=${KEEPOUT_EXACT:-false} \
+     -p explore_until_hexapod_path:=${UNTIL_HEX_PATH:-false} -p keepout_exact_check:=${KEEPOUT_EXACT:-false} -p people_input:=${PEOPLE_INPUT:-false} -p expect_people:=$EXPECT_PEOPLE \
      -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $TARGET_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?
