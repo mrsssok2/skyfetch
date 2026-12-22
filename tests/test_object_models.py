@@ -70,3 +70,10 @@ def test_no_mesh_collisions(cls, color, name):
     m = ET.parse(OM.MODELS / name / "model.sdf").getroot()
     for c in m.iter("collision"):
         assert c.find(".//mesh") is None, name
+
+
+def test_mannequin_publishes_its_pose_fast():
+    """INC-2026-12-22-07: the people input reads /model/mannequin/pose_static (20 Hz, sim-time stamped)."""
+    m = ET.parse(OM.MODELS / "mannequin" / "model.sdf").getroot().find("model")
+    p = [x for x in m.findall("plugin") if "PosePublisher" in x.get("name", "")]
+    assert p and p[0].findtext("static_publisher") == "true" and float(p[0].findtext("static_update_frequency")) >= 20

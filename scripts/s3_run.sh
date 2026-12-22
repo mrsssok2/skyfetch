@@ -119,7 +119,7 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/m
 dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
 EXPECT_PEOPLE=$(grep -c '^mannequin' "$out/objects.tsv" 2>/dev/null) || EXPECT_PEOPLE=0   # spawned people: the node waits for them
 # people (flag people_input, user 2026-12-22): every model pose -> people_gt -> /skyfetch/people (ground truth)
-dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V > $cin/bridge_pose.log 2>&1"
+dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V /model/mannequin/pose_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V > $cin/bridge_pose.log 2>&1"
 dxd "$WS && ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
 dxd "gz topic -e -t /skyfetch_lab/wall_contacts > $cin/contacts.txt 2>&1"
 dxd "mkdir -p /opt/px4/build/px4_sitl_default/rootfs && cd /opt/px4/build/px4_sitl_default/rootfs && \

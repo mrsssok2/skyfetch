@@ -46,6 +46,7 @@ echo "gz up after $(( $(date +%s) - t0 )) s"
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /wrist_camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image /wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo \
      /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \
+     /world/skyfetch_lab/dynamic_pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V \
      --ros-args -r /world/skyfetch_lab/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && export PYTHONPATH=/home/ubuntu/skyfetch/third_party/gurdy_core:\$PYTHONPATH && \
      ros2 launch skyfetch_bringup spawn_hexapod.launch.py world:=skyfetch_lab x:=1.0 y:=3.0 sensors:=$WALK > $cin/hexapod.log 2>&1"
@@ -64,7 +65,7 @@ if [ $WALK = true ]; then                # as S2c (scripts/s2_smoke.sh walk): IM
 fi
 echo "spawn fold: $(grep -o 'Goal finished with status: [A-Z]*' "$out/hexapod.log" | tail -1)"
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && DEV=/home/ubuntu/skyfetch/$DEV PROBE_STEPS=$PROBE_STEPS UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} WALK_DIST=${WALK_DIST:-1.0} WALK_DIR=${WALK_DIR:-} WALK_KCT=${WALK_KCT:-0} WALK_FINE=${WALK_FINE:-0} KEEP_Z=${KEEP_Z:-1} timeout 7000 python3 scripts/s5a_grasp.py $cin $N $MODES $SERVO" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e

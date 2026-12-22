@@ -49,7 +49,7 @@ dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/m
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry /skyfetch_lab/wall_contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts \
      /uav/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan \
      /uav/camera/image@sensor_msgs/msg/Image[gz.msgs.Image /uav/camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image \
-     /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V \
+     /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V /model/mannequin/pose_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V \
      --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "$WS && ros2 run skyfetch_uav ev_bridge > $cin/ev_bridge.log 2>&1"
 dxd "$WS && ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"

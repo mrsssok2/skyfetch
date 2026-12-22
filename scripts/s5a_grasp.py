@@ -259,7 +259,7 @@ def _tilt_axes(obj_rpy, robot_yaw):
     return math.atan2(-zb[1], zb[2]), math.atan2(zb[0], zb[2])
 
 
-def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, door=None, guard=None):
+def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, door=None, guard=None, fine_out=None):
     """S5c carry walk with the gurdy2 policy (design.md §12.19). Fix of INC-2026-12-21-07: the pose comes from the
     ground-truth odometry topic and /cmd_vel is re-published on a 20 Hz sim-time timer (skyfetch_core.carry_walker);
     INC-2026-12-21-09: the walk stops as soon as the fingers close. The held object's pose (ground truth, report only)
@@ -286,11 +286,33 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
             w.on_scan(node.sim, ang, rng)
         sub_scan = node.create_subscription(LaserScan, "/scan", on_scan, 5)
     sent = []
+    fine = {"cmd": [], "pose": []} if fine_out else None
+    sub_fine = None
+    if fine is not None:                              # diagnostic: object + base pose from gz dynamic_pose/info
+        from tf2_msgs.msg import TFMessage
+
+        def on_dyn(m):
+            o = b = None
+            for tf in m.transforms:
+                n_ = tf.child_frame_id
+                if n_ == name:
+                    o = tf.transform
+                elif n_ == "gurdy":
+                    b = tf.transform
+            if o is not None and b is not None:
+                q, qb = o.rotation, b.rotation
+                fine["pose"].append([round(node.sim, 4), round(o.translation.x, 5), round(o.translation.y, 5),
+                                     round(o.translation.z, 5), round(q.x, 5), round(q.y, 5), round(q.z, 5), round(q.w, 5),
+                                     round(b.translation.x, 5), round(b.translation.y, 5), round(b.translation.z, 5),
+                                     round(qb.x, 5), round(qb.y, 5), round(qb.z, 5), round(qb.w, 5)])
+        sub_fine = node.create_subscription(TFMessage, "/world/skyfetch_lab/dynamic_pose/info", on_dyn, 50)
 
     def on_timer():
         if cls is not None:
             w.on_fingers(node.sim, T.fingers_apart([node.js.get(j) for j in FINGERS], cls))
         vx, vy, wz = w.tick(node.sim)
+        if fine is not None:
+            fine["cmd"].append([round(node.sim, 4), round(vx, 4), round(vy, 4), round(wz, 4)])
         m = Twist()
         m.linear.x, m.linear.y, m.angular.z = float(vx), float(vy), float(wz)
         node.cmd_vel.publish(m)
@@ -333,6 +355,9 @@ def walk_carry(node, name, pts, yaw_hold, speed=0.08, timeout_s=None, cls=None, 
     node.destroy_subscription(sub)
     if sub_scan is not None:
         node.destroy_subscription(sub_scan)
+    if sub_fine is not None:
+        node.destroy_subscription(sub_fine)
+        json.dump(fine, open(fine_out, "w"))
     th.join(timeout=10)
     node.spin_for(1.0)
     r = model_pose("gurdy")
@@ -374,8 +399,18 @@ def walk_probe(node, name, base_z, out, tag, wps, ig, dist=1.0, direction=(-1.0,
         res.setdefault("frames", {})[k] = {"K": list(K), "fingers": [node.js.get(j) for j in FINGERS]}
     save("held")
     r = model_pose("gurdy")
+    # cone-drop diagnostic (2026-12-22): WALK_DIST, WALK_DIR=dx,dy (world), WALK_KCT (cross-track k as the chain: 8)
+    dist = float(os.environ.get("WALK_DIST", dist))
+    if os.environ.get("WALK_DIR"):
+        direction = tuple(float(v) for v in os.environ["WALK_DIR"].split(","))
+        k_ = math.hypot(*direction)
+        direction = (direction[0] / k_, direction[1] / k_)
+    kct = float(os.environ.get("WALK_KCT", "0"))
     pts = [(r[0], r[1]), (r[0] + direction[0] * dist, r[1] + direction[1] * dist)]
-    res["walk"] = walk_carry(node, name, pts, r[5], cls=name.split("_", 1)[1].rsplit("_", 1)[0])
+    res["walk_cfg"] = {"dist": dist, "dir": list(direction), "k_ct": kct}
+    res["walk"] = walk_carry(node, name, pts, r[5], cls=name.split("_", 1)[1].rsplit("_", 1)[0],
+                             door={"k_ct": kct} if kct else None, fine_out=os.path.join(out, f"{tag}_walk_fine.json")
+                             if os.environ.get("WALK_FINE") == "1" else None)
     save("held_after_walk")
     node.arm(list(reversed(wps[ig:-1])), 0.4)
     node.spin_for(0.5)

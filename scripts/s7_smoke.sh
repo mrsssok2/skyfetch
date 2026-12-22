@@ -58,11 +58,13 @@ while IFS=$'\t' read -r n f x y; do [[ "$n" == *_mannequin ]] && n=mannequin
   grep -q -- "- $n\$" "$out/model_list.txt" && ok=$((ok+1)) || { bad=$((bad+1)); echo "missing $n" >> "$out/missing.txt"; }
 done < "$out/models.tsv"
 echo "models spawned: $ok ok, $bad missing"
-dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
+dxd "ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock /world/$WORLD/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V /model/mannequin/pose_static@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V --ros-args -r /world/$WORLD/clock:=/clock > $cin/bridge.log 2>&1"
 dxd "$WS && ros2 run skyfetch_uav people_gt --ros-args -p use_sim_time:=true > $cin/people_gt.log 2>&1"
 sleep 8
 dx "$WS && timeout 15 ros2 topic echo --once /skyfetch/people" > "$out/people_echo.txt" 2>&1 || true
 echo "people: $(grep -c 'position' "$out/people_echo.txt" || true) pose(s): $(grep -A2 'position' "$out/people_echo.txt" | tr -s ' \n' ' ' | cut -c1-120)"
+dx "$WS && cd /home/ubuntu/skyfetch && timeout 60 python3 scripts/s7_people_probe.py 6.0 7.0" > "$out/people_probe.txt" 2>&1 || true
+echo "people probe: $(grep '^{' "$out/people_probe.txt" | tail -1)"
 # PX4: battery params + shutdown command (drone spawned on the pad)
 UAV=x500_lidar_0
 dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
