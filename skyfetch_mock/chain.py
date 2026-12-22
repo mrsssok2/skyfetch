@@ -169,7 +169,7 @@ class MockPort:
              for v in DS.scan_rects(W.wall_rects(), x, y, ang, rmin=0.15, rmax=8.0)]
         return UD.measure(x, y, ang, r, guess, normal, load_yaml("mission.yaml")["ugv"])
 
-    def scan(self):
+    def own_scan(self):
         """Own 2D lidar (360 rays, 0.15-8 m) ray-cast against the TRUE walls: (body-frame angles, ranges)."""
         from skyfetch_core import door_scan as DS
         ang = DS.lidar_angles(360, -3.1415925, 3.1415925)
@@ -179,7 +179,7 @@ class MockPort:
         if guard is None:
             return None
         from skyfetch_core.lidar_guard import check
-        g = check(self.x, self.y, self.yaw, (x - self.x, y - self.y), *self.scan(), guard)
+        g = check(self.x, self.y, self.yaw, (x - self.x, y - self.y), *self.own_scan(), guard)
         return g if g["stop"] else None
 
     def walk(self, pts, yaw, speed, door=None, guard=None):

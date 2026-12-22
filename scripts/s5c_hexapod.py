@@ -72,7 +72,7 @@ class GazeboPort:
                    "why": why}, open(os.path.join(self.out, f"door_scan_{self.n_scans}.json"), "w"))
         return d, why
 
-    def scan(self):
+    def own_scan(self):
         """Fresh own-lidar scan for the stop guard: (body-frame angles, ranges) newer than the last teleport, else None."""
         import math as m_
         t_need = self.n.sim

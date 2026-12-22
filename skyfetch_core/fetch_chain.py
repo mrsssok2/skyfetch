@@ -232,7 +232,7 @@ class Chain:
             return True
         from skyfetch_core.lidar_guard import check
         x0, y0, yaw = self.p.pose()
-        sc = self.p.scan()
+        sc = self.p.own_scan()
         if sc is None:
             self._door_fail = ("FAILED_LIDAR_STOP", "lidar guard: no fresh scan (never walk blind)")
             self._ev("lidar_stop", "no scan")

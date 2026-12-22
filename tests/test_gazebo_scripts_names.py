@@ -38,3 +38,21 @@ def test_no_undefined_names(rel):
     if not p.exists():
         pytest.skip(rel)
     assert undefined(p) == []
+
+
+@pytest.mark.parametrize("rel", ["scripts/s5c_hexapod.py", "scripts/s5a_grasp.py", "skyfetch_mock/chain.py"])
+def test_no_instance_attribute_shadows_a_method(rel):
+    """d5 2026-12-22: GazeboPort.self.scan (latest LaserScan) shadowed the new scan() method -> 'tuple' not callable."""
+    import ast
+    tree = ast.parse((REPO_ROOT / rel).read_text())
+    bad = []
+    for cls in [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]:
+        methods = {f.name for f in cls.body if isinstance(f, ast.FunctionDef)}
+        for node in ast.walk(cls):
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    for e in (t.elts if isinstance(t, ast.Tuple) else [t]):
+                        if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self" \
+                                and e.attr in methods:
+                            bad.append((cls.name, e.attr))
+    assert bad == []
