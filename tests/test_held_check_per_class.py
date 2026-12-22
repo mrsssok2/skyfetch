@@ -67,7 +67,8 @@ FRAME_DIRS = sorted(glob.glob(str(REPO_ROOT / "results" / "s5a" / "grasp_walk_*"
 # KNOWN LIMITATION (2026-12-22, cone rig diagnostic, k_ct 8, 3 m diagonal): the cone was HELD after the walk (fingers
 # match) but tilted 0.32 rad; the wrist view showed only 0.19 blank < CONE_BLANK_MIN 0.30 -> "not held" (a held, tilted
 # cone would be reported as dropped; no false success claim). Not retuned after seeing it (results 2026-12-22_s7_build §8).
-KNOWN_MISCLASSIFIED = {("grasp_walk_s5c_mini_cone_v1_20261222T092715", "mini_cone_B0_held_after_walk")}
+KNOWN_MISCLASSIFIED = {("grasp_walk_s5c_mini_cone_v1_20261222T092715", "mini_cone_B0_held_after_walk"),   # blank 0.19
+                       ("grasp_walk_s5c_mini_cone_v1_20261222T101114", "mini_cone_B0_held_after_walk")}   # blank 0.16, k_ct 0
 
 
 @pytest.mark.skipif(not FRAME_DIRS, reason="dev frames not on this machine (results/ is not in git)")

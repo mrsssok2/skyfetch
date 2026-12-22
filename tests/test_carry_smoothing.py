@@ -1,8 +1,8 @@
-"""INC-2026-12-22-11 (cone drop d5): the walk command steered from the RAW body pose, which sways with every step
-(~2 Hz); cross-track correction (k_ct 8) fed that sway back into the command and drove the held cone's pendulum mode
-(~2 Hz) until it fell (rig, 3 m diagonal: tilt 0.42 rad growing with k_ct 8, 0.11 with k_ct 0). Fix (flag
-carry_cmd_smoothing): steer from a low-passed pose (tau ugv.carry_smooth_tau_s) and slew-limit the command
-(ugv.carry_accel_mps2); arrival / door checks keep the raw pose."""
+"""Flag carry_cmd_smoothing (2026-12-22, cone drop d5 investigation): steer from a low-passed pose (tau
+ugv.carry_smooth_tau_s) and slew-limit the command (ugv.carry_accel_mps2); arrival / door checks keep the raw pose.
+TRIED, DID NOT HELP in the Gazebo rig (3 m diagonal cone carry, n=1: max swing 0.44 rad with smoothing vs 0.42 / 0.32
+without, k_ct 8; 0.11 / 0.22 / 0.23 with k_ct 0): the swing builds at ~2 Hz in every setting. Default OFF and NOT
+forced on; these tests only pin the filter's behaviour (results 2026-12-22_s7_build §8)."""
 import math
 
 import numpy as np
