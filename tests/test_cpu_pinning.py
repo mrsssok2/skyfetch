@@ -40,9 +40,19 @@ def test_s3_run_pins_both_sides():
     assert 'PIN_SIM=""' in s and 'PIN_NODE=""' in s          # off = no pinning (the old behaviour)
 
 
-def test_safety_harness_and_chain_force_it_on():
+def test_safety_harness_and_chain_do_NOT_force_it_on():
+    """INC-2026-12-22-13 (user 2026-12-22): the split stays available but OFF everywhere (accel timeouts)."""
+    assert "SIM_CPU_PINNING=${CHAIN_CPU_PINNING:-false}" in (REPO_ROOT / "scripts" / "s5c_chain.sh").read_text()
+    assert "SIM_CPU_PINNING=${SIM_CPU_PINNING:-false}" in (REPO_ROOT / "scripts" / "s7_safety.sh").read_text()
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fz", REPO_ROOT / "scripts" / "s7_freeze.py")
+    fz = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fz)
+    assert "sim_cpu_pinning" not in fz.FORCED
+
+
+def test_safety_harness_and_chain_can_still_pin():
     s = (REPO_ROOT / "scripts" / "s7_safety.sh").read_text()
     for needle in ("gz sim -s", "../bin/px4 -d", "MicroXRCEAgent"):
         assert all("$PIN_SIM" in ln for ln in lines("s7_safety.sh", needle)), needle
     assert all("$PIN_NODE" in ln for ln in lines("s7_safety.sh", "ros2 run skyfetch_uav mission_node"))
-    assert "SIM_CPU_PINNING=${CHAIN_CPU_PINNING:-true}" in (REPO_ROOT / "scripts" / "s5c_chain.sh").read_text()

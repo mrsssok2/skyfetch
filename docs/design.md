@@ -386,3 +386,9 @@ Each stage gets its own plan, approved by the user, before it is built.
       battery parameters or the battery topic PX4 consumes), never a fake value inside our mission code, labelled
       honestly; people dev run: mannequin (7.0, 5.0), target purple small_box (5.3, 2.9), all S4 flags on. Then build
       the harness, quiet mode and freeze check as planned.
+23. **Known limit for S7 (user 2026-12-22): swinging carry of tall objects.** The cone and the extinguisher hang from
+    two pad contacts above their centre of mass and swing at ~2 Hz, close to the gait (pendulum 1.87-2.08 Hz for every
+    grasp height on the cone; slower carry did not help); long carries can drop them (d5 cone, a d2 extinguisher
+    rerun). Drops are always reported honestly (FAILED_DROPPED; the fingers-first held check missed 0 of 44 real
+    drops), never a false FETCHED. CPU split (flag sim_cpu_pinning) OFF (INC-2026-12-22-13); EKF2 baro off + vision
+    noise 0.02 and the landing rate guard stay.

@@ -18,7 +18,7 @@ fi
 IDS="$*"; [ -n "$IDS" ] || IDS=$($PY scripts/s7_case_setup.py "$SUITE" --ids)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s7_safety" || exit 1
-SIM_CPU_PINNING=${SIM_CPU_PINNING:-true}              # held-out procedure: forced on (user 2026-12-22)
+SIM_CPU_PINNING=${SIM_CPU_PINNING:-false}             # OFF (user 2026-12-22, INC-2026-12-22-13: accel timeouts 5/16 pinned flights vs 0/35)
 SLOW_LANDING=${SLOW_LANDING:-true}                    # flag slow_final_descent, forced on (user 2026-12-22)
 out=results/s7/safety_$(basename "$SUITE" .yaml)_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"; cin=/home/ubuntu/skyfetch/$out
 WORLD=skyfetch_lab
