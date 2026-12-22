@@ -138,6 +138,10 @@ class MockPort:
 
         def frame(q):
             Tm = T.A.T_base_wrist_optical(a, np.array(q, float))
+            if cls == "small_box":                       # 5 cm cube
+                return WS.render(Tm_ := T.A.T_base_wrist_optical(a, np.array(q, float)),
+                                 [{"box": (bx - 0.025, bx + 0.025, by - 0.025, by + 0.025, gz, gz + 0.05), "yaw": yb,
+                                   "about": (bx, by)}], gz, noise=0.002, rng=np.random.default_rng(0)), WS.intrinsics(), Tm_
             sh = [{"box": (bx - 0.06, bx + 0.06, by - 0.025, by + 0.025, gz, gz + 0.06), "yaw": yb, "about": (bx, by)},
                   {"box": (bx - 0.04, bx + 0.04, by - 0.01, by + 0.01, gz + 0.085, gz + 0.095), "yaw": yb, "about": (bx, by)},
                   {"box": (bx - 0.04, bx - 0.03, by - 0.01, by + 0.01, gz + 0.06, gz + 0.085), "yaw": yb, "about": (bx, by)},

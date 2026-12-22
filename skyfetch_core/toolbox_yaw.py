@@ -128,7 +128,7 @@ def review_q(cls: str, xy) -> list | None:
     import json
     from skyfetch_core import REPO_ROOT
     if cls not in _TABLE:
-        _TABLE[cls] = json.loads((REPO_ROOT / "config" / "review_poses.json").read_text())[cls]["poses"]
+        _TABLE[cls] = (json.loads((REPO_ROOT / "config" / "review_poses.json").read_text()).get(cls) or {}).get("poses", [])
     c = [r for r in _TABLE[cls] if math.dist(r["aim"], xy) <= AIM_TOL]
     return list(max(c, key=lambda r: r["cam_h"])["q"]) if c else None
 

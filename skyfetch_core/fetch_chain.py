@@ -172,6 +172,12 @@ def yaw_steps(y0: float, y1: float, step: float):
 YAW_CLASSES = ("mini_toolbox",)       # classes whose grasp needs the object's yaw (flag ugv_wrist_yaw)
 
 
+def yaw_classes(flags=None) -> tuple:
+    """+ the small box (square, 90 deg) with flag wrist_yaw_square (INC-2026-12-22-14: edge grip at 42 deg)."""
+    from skyfetch_core.flags import flag
+    return YAW_CLASSES + (("small_box",) if flag("wrist_yaw_square", overrides=flags) else ())
+
+
 class Chain:
     """One hexapod phase on a port. run(handoff) -> record (result, phases with sim + wall times, slip, routes)."""
 
@@ -181,6 +187,8 @@ class Chain:
         self.c, self.u = cfg["fetch_chain"], cfg["ugv"]
         self.doors_u = self.u if flag("ugv_door_crossing", overrides=flags) else None
         self.wrist_yaw = flag("ugv_wrist_yaw", overrides=flags)              # toolbox handle yaw + re-view
+        self.yaw_classes = yaw_classes(flags)
+        self.grip_check = flag("grip_width_regrasp", overrides=flags)        # INC-2026-12-22-14
         self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)
         self.people = flag("people_input", overrides=flags)                    # person discs from the handoff
@@ -371,7 +379,7 @@ class Chain:
                 return self._finish("FAILED_SERVO", s.get("code", ""))
             aim = tuple(s["xy"])
             roll = 0.0
-            if self.wrist_yaw and self.cls in YAW_CLASSES:
+            if self.wrist_yaw and self.cls in self.yaw_classes:
                 self._phase("wrist_yaw")
                 wy = self.p.wrist_yaw(self.cls, aim)
                 self.rec["wrist_yaw"] = wy
@@ -461,7 +469,17 @@ class Chain:
         self.p.wait(1.0)
         self.p.arm(wps[ig + 1:], 0.4)
         self.p.wait(1.0)
-        if T.fingers_apart(self.p.fingers(), self.cls):
+        f = self.p.fingers()
+        if self.grip_check and T.fingers_apart(f, self.cls):
+            from skyfetch_core import held_check as HC
+            if not HC.fingers_match(self.cls, f):           # e.g. an edge grip: never carry it, grasp again
+                fs = ",".join("?" if v is None else f"{v:.4f}" for v in f)
+                self._ev("grip_width_mismatch", f"fingers {fs} vs {HC.HALF_WIDTH[self.cls]:.4f}")
+                self.p.gripper(GRIP_OPEN)
+                self.p.wait(0.5)
+                self.p.arm(list(reversed(wps[:ig])), 0.4)    # back up to the pre-grasp: the object stays where it is
+                return False
+        if T.fingers_apart(f, self.cls):
             self._ev("grasped", "fingers apart")
             return True
         self.p.gripper(GRIP_OPEN)

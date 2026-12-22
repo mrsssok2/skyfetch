@@ -141,8 +141,9 @@ class GazeboPort:
         e = dec.get("yaw_est") or {}
         if rp and op and e.get("yaw") is not None:
             from skyfetch_core import toolbox_yaw as TY
-            tb = (op[5] - rp[5]) % math.pi
-            dec["err_deg_report_only"] = round(math.degrees(TY.circ_err(e["yaw"], tb, math.pi)), 2)
+            per = TY.WY.PERIOD.get(cls, math.pi)
+            tb = (op[5] - rp[5]) % per
+            dec["err_deg_report_only"] = round(math.degrees(TY.circ_err(e["yaw"], tb, per)), 2)
         return json.loads(json.dumps(dec, default=lambda o: o.tolist() if isinstance(o, np.ndarray) else str(o)))
 
     def held_check(self, cls, per_class=False, fingers_first=False):
@@ -233,7 +234,8 @@ def main():
     flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
              "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),
              "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD"), "people_input": env("PEOPLE_INPUT"),
-             "carry_cmd_smoothing": env("CARRY_SMOOTH"), "held_check_fingers_first": env("HELD_FINGERS_FIRST")}
+             "carry_cmd_smoothing": env("CARRY_SMOOTH"), "held_check_fingers_first": env("HELD_FINGERS_FIRST"),
+             "wrist_yaw_square": env("WRIST_YAW_SQUARE"), "grip_width_regrasp": env("GRIP_REGRASP")}
     rec = FC.Chain(port, cfg, flags=flags).run(h)
     rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0
