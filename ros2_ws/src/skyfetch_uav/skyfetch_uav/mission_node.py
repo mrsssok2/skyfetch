@@ -270,7 +270,8 @@ class MissionNode(Node):
 
     def on_people(self, m: PoseArray):
         self.people = [(p.position.x, p.position.y) for p in m.poses]
-        self.people_t = self.now()
+        st = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        self.people_t = st if st > 0 else self.now()      # the SAMPLE time (people_gt stamps it), not the arrival
 
     def people_for_mission(self, t):
         if not self.overrides["people_input"]:
@@ -360,6 +361,7 @@ class MissionNode(Node):
                     self.finish(f"no people input: {len(self.people)} of {need} reported after 60 s (not started)")
                 return
             self.t_start = t
+            self.gt_rest_z = self.gt[3]                  # ground truth z at rest on the floor (never-monitor height)
             if self.case is None:
                 ok = self.mission.fetch({"class": self.get_parameter("ask_class").value,
                                          "color": _colour(self.get_parameter("ask_color").value)})
@@ -368,15 +370,18 @@ class MissionNode(Node):
                 self.get_logger().info(f"safety case {self.case['id']} set-up")
         if self.case is not None:
             self.case_tick(t)
-        self.mission.tick(t, self.dt, self.people_for_mission(t), self.ugv_xy)
+        ppl = self.people_for_mission(t)
+        age = (t - self.people_t if self.people_t is not None else 1e9) if self.overrides["people_input"] else None
+        self.mission.tick(t, self.dt, ppl, self.ugv_xy, people_age=age)
         if not self.state_log or self.state_log[-1][1] != self.mission.state:
             self.state_log.append((round(t, 2), self.mission.state))
         if self.gt is not None:
             gx, gy, gz = self.gt[1:]
             vxy, vz = self.gt_vel()
             s = self.px4.status()
-            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], self.people, self.ugv_xy)
-            if self.people and s["armed"] and not s["landed"]:
+            h = None if getattr(self, "gt_rest_z", None) is None else gz - self.gt_rest_z
+            self.never.update(t, (gx, gy, gz), vxy, s["armed"], s["landed"], self.people, self.ugv_xy, height=h)
+            if self.people and (h is not None and h > self.never.AIR_H):
                 dp = min(math.hypot(gx - p[0], gy - p[1]) for p in self.people)
                 if self.person_min is None or dp < self.person_min[0]:
                     self.person_min = (round(dp, 3), round(t, 2), self.mission.state)

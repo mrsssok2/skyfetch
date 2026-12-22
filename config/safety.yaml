@@ -20,6 +20,8 @@ people:
   min_horizontal_m: 1.5     # drone never within this horizontal distance of a person
   never_over_person: true
   pad_clear_m: 1.5          # takeoff / landing refused if a person is this close to the pad
+  input_max_age_s: 0.2      # INC-2026-12-22-07: takeoff only with a people input (ground truth in sim) younger than this
+  input_wait_s: 2.0         # ... waiting at most this long for one, then the takeoff is refused (people input stale)
 
 uav_ugv:
   min_horizontal_m: 1.5     # drone vs hexapod while airborne (user decision 2026-12-18)

@@ -42,6 +42,7 @@ class Mission:
         self._doors_cache = (None, [])
         self.unreached_rooms: list = []
         self._confirm_deferred = False
+        self.people_age, self._takeoff_pending = None, None   # INC-2026-12-22-07
         # flag explore_until_hexapod_path (user 2026-12-22, after d5): return only with a known hexapod route
         self.until_path = flag("explore_until_hexapod_path", overrides)
         self.awaiting_path = False
@@ -301,7 +302,19 @@ class Mission:
         self.explore_t0 = self.t
         return True
 
+    def _people_stale(self) -> bool:
+        return self.people_age is not None and self.people_age > self.s.c["people"]["input_max_age_s"]
+
     def takeoff(self, next_state: str = "HOLD", alt: float | None = None) -> bool:
+        """INC-2026-12-22-07: only with a fresh people input (age <= people.input_max_age_s): otherwise wait up to
+        people.input_wait_s for one (tick), then refuse. Returns False when refused now, True when taken / pending."""
+        if self._people_stale():
+            self._takeoff_pending = {"t0": self.t, "next": next_state, "alt": alt}
+            self._ev("takeoff_wait", "people input stale")
+            return True
+        return self._do_takeoff(next_state, alt)
+
+    def _do_takeoff(self, next_state: str = "HOLD", alt: float | None = None) -> bool:
         self._sync_flight()
         d = self.s.check_takeoff(self.f.state(), self.people, self.ugv_xy)
         if d.action == REFUSE:
@@ -383,13 +396,34 @@ class Mission:
             self._set("LANDING")
 
     # ---- tick -------------------------------------------------------------------------------------------------
-    def tick(self, t: float, dt: float, people=None, ugv_xy=None) -> None:
+    def tick(self, t: float, dt: float, people=None, ugv_xy=None, people_age=None) -> None:
         self.t = t
         if people is not None:
             self.people = list(people)
+        self.people_age = people_age                 # age of the people input (None = always fresh: the MOCK)
         self.ugv_xy = ugv_xy
         self._sync_flight()
         st = self.f.state()
+        if self._takeoff_pending is not None:
+            p = self._takeoff_pending
+            if not self._people_stale():
+                self._takeoff_pending = None
+                if not self._do_takeoff(p["next"], p["alt"]) and p["next"] == "EXPLORE_PLAN":
+                    self.result = REFUSED
+                    self._set("DONE")
+            elif t - p["t0"] > self.s.c["people"]["input_wait_s"]:
+                self._takeoff_pending = None
+                self._ev("refuse", "people_input_stale")
+                if p["next"] == "EXPLORE_PLAN":
+                    self.result = REFUSED
+                    self._set("DONE")
+        if self.state == "TAKEOFF" and not self.estopped and \
+                any(math.hypot(st.x - q[0], st.y - q[1]) < self.s.pad_clear for q in self.people):
+            self._ev("land", "people_near_climb")    # a person inside the pad distance during the climb: land now
+            self.f.land(self.t)
+            self.after_land = "done"
+            self.result = self.result or ABORTED
+            self._set("EMERGENCY_LAND")
         if self.f.door_failed is not None:
             self._door_failed()
         if self.f.in_px4_land() and self.f.px4.status().get("failsafe") and self.state not in ("EMERGENCY_LAND", "DONE"):

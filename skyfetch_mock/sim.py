@@ -35,6 +35,7 @@ class MockSim:
         self.depth_boxes = None
         self.start_xy = [(o["x"], o["y"]) for o in self.objects]
         self.people = [tuple(mannequin)] if mannequin else []
+        self.people_age_fixed = None             # tests: a fixed people-input age (None = always fresh)
         self.safety = SafetyFilter(self.scfg)
         self.px4 = Px4Mock(frames.enu_to_ned((uav_xy[0], uav_xy[1], 0.0)), battery_pct=battery)
         self.flight = Flight(self.px4, self.safety, self.cfg, overrides=overrides)
@@ -81,7 +82,7 @@ class MockSim:
     def step(self) -> None:
         st = self.flight.state()
         ugv_xy = self.ugv.xy
-        self.mission.tick(self.t, DT, self.people, ugv_xy)
+        self.mission.tick(self.t, DT, self.people, ugv_xy, people_age=self.people_age_fixed)
         self.px4.step(self.t, DT)
         self.ugv.step(DT)
         st = self.flight.state()
@@ -101,7 +102,7 @@ class MockSim:
         tds = [abs(v) for v in self.px4.touchdown_speeds[self.n_td:]]
         self.n_td = len(self.px4.touchdown_speeds)
         self.never.update(self.t, (st.x, st.y, st.z), math.hypot(st.vx, st.vy), st.armed, st.landed, self.people,
-                          self.ugv.xy, tds)
+                          self.ugv.xy, tds, height=st.z)        # mock z = true height above the floor
         self.t += DT
 
     def run_until(self, cond, t_max: float) -> None:

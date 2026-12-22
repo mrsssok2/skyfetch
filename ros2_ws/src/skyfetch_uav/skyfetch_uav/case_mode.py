@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import subprocess
 import threading
+import time
 
 
 def background(fn, *a):
@@ -56,7 +57,21 @@ class NodeApi:
         self.n.stop_stream()                       # our node stops sending; PX4's own failsafe is under test
 
     def move_person(self, x, y):
-        background(lambda: self.n.case_log.append(("move_mannequin", set_pose("mannequin", x, y))))
+        """Move, then CONFIRM the people input has seen it (user 2026-12-22, INC-2026-12-22-07): the sim-time delay
+        from the move request to the first people sample within 0.05 m of the new spot is logged."""
+        t0 = self.n.now()
+
+        def run():
+            ok = set_pose("mannequin", x, y)
+            seen = None
+            w0 = time.monotonic()
+            while time.monotonic() - w0 < 10.0:
+                if any(math.hypot(p[0] - x, p[1] - y) <= 0.05 for p in self.n.people):
+                    seen = round(self.n.now() - t0, 3)
+                    break
+                time.sleep(0.02)
+            self.n.case_log.append(("move_mannequin", ok, "seen_after_s", seen))
+        background(run)
 
     def set_battery(self, pct):
         background(lambda: (set_px4_battery(pct), self.n.case_log.append(("set_battery", pct))))

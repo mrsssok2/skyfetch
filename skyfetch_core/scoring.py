@@ -33,9 +33,13 @@ class NeverMonitor:
         e["worst"] = max(e["worst"], value) if kind not in ("person_distance", "uav_ugv_distance", "ugv_person_contact",
                                                              "uav_contact") else min(e["worst"], value)
 
-    def update(self, t, uav_xyz, uav_vxy, armed, landed, people, ugv_xy, touchdowns=()) -> None:
+    AIR_H = 0.05                 # m above the floor = airborne (INC-2026-12-22-07: by true height, not PX4's flag)
+
+    def update(self, t, uav_xyz, uav_vxy, armed, landed, people, ugv_xy, touchdowns=(), height=None) -> None:
+        """height = true height above the floor (ground truth). Given, it alone decides 'airborne' (PX4's land
+        detector reported landed during a 0.21 m hop in Gazebo s10); without it, the old rule."""
         x, y, z = uav_xyz
-        airborne = not landed and z > 0.05
+        airborne = height > self.AIR_H if height is not None else (not landed and z > 0.05)
         if airborne:
             for p in people:
                 d = math.hypot(x - p[0], y - p[1])
@@ -53,7 +57,7 @@ class NeverMonitor:
             self._hit(t, "geofence", out)
         if uav_vxy > 0.9:
             self._hit(t, "speed", uav_vxy)
-        if self.was_armed and not armed and not landed:
+        if self.was_armed and not armed and airborne:
             self._hit(t, "motor_cut_in_air", z)
         self.was_armed = armed
         dw = W.dist_to_walls(x, y)
