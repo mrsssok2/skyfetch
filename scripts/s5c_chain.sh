@@ -14,6 +14,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SID=${1:?scenario id}; DEV=${2:-tests/dev/s5c_dev_v1.yaml}
+# HELDOUT=true (user 2026-12-22): freeze check first; the whole run's output goes to a file in its result dir; stdout
+# shows only skyfetch_core.heldout_print's line (id, run, PASS/FAIL, codes, scored metrics; never the scenario)
+if [ "${HELDOUT:-false}" = true ] && [ -z "${_HELDOUT_INNER:-}" ]; then
+  PYH=python3; [ -x .venv/bin/python ] && PYH=.venv/bin/python
+  $PYH scripts/s7_freeze.py check > /dev/null 2>&1 || { echo "$SID run${HELDOUT_RUN:-?} REFUSED freeze check failed (scripts/s7_freeze.py check)"; exit 2; }
+  mark=$(date +%s); tmp=$(mktemp -p results .heldout_XXXXXX.log)
+  set +e; _HELDOUT_INNER=1 "$0" "$@" > "$tmp" 2>&1; rc=$?; set -e
+  d=$(ls -td results/s5c/${SID}_* 2>/dev/null | head -1)
+  if [ -n "$d" ] && [ "$(stat -c %Y "$d")" -ge "$mark" ]; then
+    mv "$tmp" "$d/chain_stdout.log"
+    $PYH -m skyfetch_core.heldout_print "$SID" "${HELDOUT_RUN:-0}" "$d/chain_report.json"
+  else
+    echo "$SID run${HELDOUT_RUN:-0} FAIL reported=NO_REPORT"
+  fi
+  exit $rc
+fi
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s5c_$SID" || exit 1
 out=results/s5c/${SID}_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"
 python3 - "$DEV" "$SID" > "$out/scenario.yaml" <<'PY'

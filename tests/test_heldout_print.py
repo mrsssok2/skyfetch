@@ -43,3 +43,22 @@ def test_unreadable_report_prints_only_the_id(tmp_path, capsys):
     p.write_text("{broken")
     assert HP.main(["m02", "1", str(p)]) == 1
     assert capsys.readouterr().out.strip() == "m02 run1 FAIL reported=NO_REPORT"
+
+
+def test_chain_script_quiet_mode_guards():
+    """HELDOUT=true in s5c_chain.sh: freeze check first, inner run to a file, only heldout_print on stdout."""
+    from skyfetch_core import REPO_ROOT
+    s = (REPO_ROOT / "scripts" / "s5c_chain.sh").read_text()
+    i = s.index('if [ "${HELDOUT:-false}" = true ]')
+    block = s[i:s.index("\nfi", i)]
+    assert "s7_freeze.py check" in block and "exit 2" in block
+    assert '> "$tmp" 2>&1' in block
+    assert "skyfetch_core.heldout_print" in block
+    assert block.index("s7_freeze.py check") < block.index("_HELDOUT_INNER=1")
+
+
+def test_safety_script_freeze_guard():
+    from skyfetch_core import REPO_ROOT
+    s = (REPO_ROOT / "scripts" / "s7_safety.sh").read_text()
+    assert 'if [ "${HELDOUT:-false}" = true ]; then' in s and "s7_freeze.py check" in s
+    assert s.index("s7_freeze.py check") < s.index("gpu_lock_acquire")
