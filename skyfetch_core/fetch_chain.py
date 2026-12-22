@@ -184,7 +184,8 @@ class Chain:
         self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)
         self.people = flag("people_input", overrides=flags)                    # person discs from the handoff
-        self.smoothing = flag("carry_cmd_smoothing", overrides=flags)          # INC-2026-12-22-11
+        self.smoothing = flag("carry_cmd_smoothing", overrides=flags)          # tried, not forced (cone)
+        self.fingers_first = flag("held_check_fingers_first", overrides=flags)   # INC-2026-12-22-11
         self.guard = None                                                      # own-lidar stop guard (user 2026-12-22)
         if flag("ugv_lidar_stop_guard", overrides=flags):
             from skyfetch_core.config import safety
@@ -419,7 +420,7 @@ class Chain:
                     return self._finish(*self._door_fail)
                 return self._finish("FAILED_DROPPED", "dropped while carrying")
         self._phase("held_check")                                # robot's own evidence, before the put-down
-        hc = self.p.held_check(self.cls, per_class=self.held_per_class)
+        hc = self.p.held_check(self.cls, per_class=self.held_per_class, fingers_first=self.fingers_first)
         self.rec["held_check"] = hc
         if not hc.get("held"):
             self._ev("drop_detected", "wrist camera: not held")

@@ -225,7 +225,7 @@ class MockPort:
             self.t += 0.02 / speed
         return {"done": True, "max_cmd_speed": speed, "steps": self.teleports - n0}
 
-    def held_check(self, cls, per_class=False):
+    def held_check(self, cls, per_class=False, fingers_first=False):
         held = self.held is not None and not self.blind
         return {"held": held, "why": "mock wrist: object between the fingers" if held else "mock wrist: no object"}
 

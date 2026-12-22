@@ -21,7 +21,16 @@ UAV=x500_lidar_0
 CAM=false; { [ "${YOLO:-false}" = true ] || [ "${LOW_OBST:-false}" = true ]; } && CAM=true
 UAV_SDF=/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar/model.sdf
 [ $CAM = true ] && UAV_SDF=/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar_cam/model.sdf
-PARAMS=$(python3 -c "import yaml; p=yaml.safe_load(open('config/px4_params.yaml'))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))")
+# effective PX4 params = config/px4_params.yaml (+ config/px4_params_slow_landing.yaml with flag slow_final_descent)
+if [ "${SLOW_LANDING:-false}" = true ]; then OVERLAY=config/px4_params_slow_landing.yaml; else OVERLAY=""; fi
+python3 - "$out/px4_params_effective.yaml" $OVERLAY <<'PYP'
+import sys, yaml
+d = yaml.safe_load(open("config/px4_params.yaml"))
+for f in sys.argv[2:]:
+    d["params"].update(yaml.safe_load(open(f))["params"])
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PYP
+PARAMS=$(python3 -c "import yaml,sys; p=yaml.safe_load(open(sys.argv[1]))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))" "$out/px4_params_effective.yaml")
 
 cleanup() {
   kill "${sampler:-}" "${psamp:-}" "${hostmon:-}" "${gpus:-}" 2>/dev/null || true
@@ -136,7 +145,7 @@ for i in $(seq 120); do grep -q 'Startup script returned successfully' "$out/px4
 # PX4_PARAM_* is applied BEFORE the airframe; a value equal to the compiled default is not marked as user-set, so the
 # airframe's `param set-default` can replace it (4001_gz_x500 sets NAV_DLL_ACT 2: INC-2026-12-20-02). So every value is
 # set again now and read back; any mismatch stops the run.
-dx "cd /opt/px4/build/px4_sitl_default && python3 /home/ubuntu/skyfetch/scripts/s2_px4_params.py /home/ubuntu/skyfetch/config/px4_params.yaml --all" \
+dx "cd /opt/px4/build/px4_sitl_default && python3 /home/ubuntu/skyfetch/scripts/s2_px4_params.py $cin/px4_params_effective.yaml --all" \
   > "$out/params.log" 2>&1 || { echo "param apply / read-back failed"; cat "$out/params.log"; exit 6; }
 grep -c "^ok " "$out/params.log" | sed 's/^/params ok: /'
 # readiness = commander's "Ready for takeoff!" (all arming checks pass). On failure, dump estimator + params + checks.

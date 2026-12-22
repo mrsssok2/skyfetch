@@ -57,7 +57,52 @@ def decide(cls: str, fingers, blank: float, near: float) -> dict:
     return {"held": bool(fm and view), "fingers_match": fm, "view_ok": bool(view), "view_rule": rule, "why": why}
 
 
-def check(depth, K, T_base_opt, cls: str, fingers=None, per_class: bool = False) -> dict:
+# ---- fingers first (flag held_check_fingers_first; INC-2026-12-22-11, user 2026-12-22) -------------------------------
+FLOOR_BAND = (0.008, 0.02)    # m above the fitted floor: an object lying on the floor (a held one is lifted >= 2.8 cm)
+FLOOR_RADIUS_M = 0.2          # around the camera's floor projection
+FLOOR_OBJ_MIN_PTS = 500       # dev rig frames: cone drops 2319-4152 points, held / empty 0-59
+
+
+def floor_object_points(depth, K, T_base_opt) -> int:
+    """Points of something lying on the floor near the gripper (FLOOR_BAND above the fitted floor plane)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "third_party" / "gurdy_core"))
+    from gurdy_core import low_obstacles as LO
+    from gurdy_core import wrist_yaw as WY
+    d = np.asarray(depth, float)
+    H, W = d.shape
+    fx, fy, cx, cy = K
+    u, v = np.meshgrid(np.arange(W), np.arange(H))
+    ok = np.isfinite(d) & (d > 0)
+    if ok.sum() < 50:
+        return 0
+    p = np.stack([(u[ok] - cx) / fx * d[ok], (v[ok] - cy) / fy * d[ok], d[ok]], -1)
+    pts = LO.apply_T(np.asarray(T_base_opt), p)
+    prm = WY.YawParams()
+    n, dd, fit, _ = LO.fit_floor(pts[::4], LO.LowObstacleParams(stride=prm.stride, min_range=prm.near,
+                                                                 max_range=prm.far, floor_band=0.08))
+    if not fit:
+        return 0
+    Tf = WY._floor_T(n, dd)
+    f = LO.apply_T(Tf, pts)
+    cam = LO.apply_T(Tf, np.array([np.asarray(T_base_opt)[:3, 3]]))[0]
+    r = np.hypot(f[:, 0] - cam[0], f[:, 1] - cam[1])
+    lo, hi = FLOOR_BAND
+    return int(((f[:, 2] >= lo) & (f[:, 2] <= hi) & (r <= FLOOR_RADIUS_M)).sum())
+
+
+def decide_fingers_first(cls: str, fingers, floor_pts: int) -> dict:
+    fm = fingers_match(cls, fingers)
+    on_floor = floor_pts >= FLOOR_OBJ_MIN_PTS
+    fs = "?" if fingers is None else ",".join("?" if f is None else f"{float(f):.4f}" for f in fingers)
+    why = (f"fingers {fs} vs {HALF_WIDTH[cls]:.4f} +- {FINGER_TOL_M} {'ok' if fm else 'NO'}; "
+           f"object on the floor near the gripper: {'YES' if on_floor else 'no'} ({floor_pts} points)")
+    return {"held": bool(fm and not on_floor), "fingers_match": fm, "floor_object": on_floor, "floor_pts": floor_pts,
+            "rule": "fingers_first", "why": why}
+
+
+def check(depth, K, T_base_opt, cls: str, fingers=None, per_class: bool = False, fingers_first: bool = False) -> dict:
     d = np.asarray(depth, float)
     H, W = d.shape
     roi = d[H // 2 - ROI_HALF:H // 2 + ROI_HALF, W // 2 - ROI_HALF:W // 2 + ROI_HALF]
@@ -66,6 +111,8 @@ def check(depth, K, T_base_opt, cls: str, fingers=None, per_class: bool = False)
     floor = float(np.median(d[allv])) if allv.any() else None           # the floor fills the rest of the image
     blank = 1.0 - float(valid.mean())
     near = 0.0 if floor is None else float(((roi < floor - NEAR_MARGIN_M) & valid).mean())
+    if fingers_first:                                    # flag held_check_fingers_first (user 2026-12-22)
+        return decide_fingers_first(cls, fingers, floor_object_points(depth, K, T_base_opt))
     if per_class:                                        # flag held_check_per_class (user 2026-12-21)
         res = decide(cls, fingers, blank, near)
         res.update({"blank": round(blank, 3), "near": round(near, 4), "floor_m": floor})

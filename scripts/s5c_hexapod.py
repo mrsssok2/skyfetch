@@ -143,13 +143,14 @@ class GazeboPort:
             dec["err_deg_report_only"] = round(math.degrees(TY.circ_err(e["yaw"], tb, math.pi)), 2)
         return json.loads(json.dumps(dec, default=lambda o: o.tolist() if isinstance(o, np.ndarray) else str(o)))
 
-    def held_check(self, cls, per_class=False):
+    def held_check(self, cls, per_class=False, fingers_first=False):
         import numpy as np
         from skyfetch_core import held_check as HC
         d, K, Tm = wrist_frame(self.n)
         np.save(os.path.join(self.out, "held_check_depth.npy"), d)
         f = self.fingers()
-        r = HC.check(d, K, Tm, cls, fingers=f, per_class=per_class)
+        np.save(os.path.join(self.out, "held_check_T.npy"), np.asarray(Tm))       # replayable later
+        r = HC.check(d, K, Tm, cls, fingers=f, per_class=per_class, fingers_first=fingers_first)
         r["fingers"] = f
         return r
 
@@ -201,7 +202,7 @@ def main():
     flags = {"ugv_door_crossing": env("UGV_DOOR_CROSSING"), "ugv_wrist_yaw": env("UGV_WRIST_YAW"),
              "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),
              "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD"), "people_input": env("PEOPLE_INPUT"),
-             "carry_cmd_smoothing": env("CARRY_SMOOTH")}
+             "carry_cmd_smoothing": env("CARRY_SMOOTH"), "held_check_fingers_first": env("HELD_FINGERS_FIRST")}
     rec = FC.Chain(port, cfg, flags=flags).run(h)
     rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0

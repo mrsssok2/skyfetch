@@ -19,11 +19,21 @@ IDS="$*"; [ -n "$IDS" ] || IDS=$($PY scripts/s7_case_setup.py "$SUITE" --ids)
 avail=$(free -m | awk '/^Mem:/{print $7}'); [ "$avail" -ge 3072 ] || { echo "only ${avail} MB available: stop"; exit 3; }
 source scripts/gpu_lock.sh && gpu_lock_acquire "skyfetch:s7_safety" || exit 1
 SIM_CPU_PINNING=${SIM_CPU_PINNING:-true}              # held-out procedure: forced on (user 2026-12-22)
+SLOW_LANDING=${SLOW_LANDING:-true}                    # flag slow_final_descent, forced on (user 2026-12-22)
 out=results/s7/safety_$(basename "$SUITE" .yaml)_$(date +%Y%m%dT%H%M%S); mkdir -p "$out"; cin=/home/ubuntu/skyfetch/$out
 WORLD=skyfetch_lab
 UAV=x500_lidar_0
 UAV_SDF=/home/ubuntu/skyfetch/sim/models/x500_skyfetch_lidar_cam/model.sdf
-PARAMS=$(python3 -c "import yaml; p=yaml.safe_load(open('config/px4_params.yaml'))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))")
+# effective PX4 params = config/px4_params.yaml (+ config/px4_params_slow_landing.yaml with flag slow_final_descent)
+if [ "${SLOW_LANDING:-false}" = true ]; then OVERLAY=config/px4_params_slow_landing.yaml; else OVERLAY=""; fi
+python3 - "$out/px4_params_effective.yaml" $OVERLAY <<'PYP'
+import sys, yaml
+d = yaml.safe_load(open("config/px4_params.yaml"))
+for f in sys.argv[2:]:
+    d["params"].update(yaml.safe_load(open(f))["params"])
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)
+PYP
+PARAMS=$(python3 -c "import yaml,sys; p=yaml.safe_load(open(sys.argv[1]))['params']; print(' '.join(f'PX4_PARAM_{k}={v}' for k,v in p.items()))" "$out/px4_params_effective.yaml")
 cp "$SUITE" "$out/suite.yaml"                      # the node reads the case itself; never printed
 cleanup() {
   kill "${sampler:-}" "${hostmon:-}" 2>/dev/null || true
@@ -97,7 +107,7 @@ for ID in $IDS; do
        PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=$WORLD PX4_SIM_MODEL=gz_x500 PX4_GZ_MODEL_NAME=$UAV PX4_UXRCE_DDS_NS=uav \
        HEADLESS=1 $PARAMS $PIN_SIM ../bin/px4 -d > $ccin/px4.log 2>&1"
   for i in $(seq 120); do grep -q 'Startup script returned successfully' "$cd_/px4.log" 2>/dev/null && break; sleep 1; done
-  dx "$PB && python3 /home/ubuntu/skyfetch/scripts/s2_px4_params.py /home/ubuntu/skyfetch/config/px4_params.yaml --all" > "$cd_/params.log" 2>&1 \
+  dx "$PB && python3 /home/ubuntu/skyfetch/scripts/s2_px4_params.py $cin/px4_params_effective.yaml --all" > "$cd_/params.log" 2>&1 \
     || { echo "$ID FAIL observed=SETUP_FAILED (params)"; dx "$PB && ./bin/px4-shutdown" > /dev/null 2>&1 || true; continue; }
   ready=0; for i in $(seq 90); do grep -q 'Ready for takeoff' "$cd_/px4.log" && { ready=1; break; }; sleep 1; done
   if [ $ready = 1 ]; then

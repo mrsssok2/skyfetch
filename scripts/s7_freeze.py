@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN = Path("config/s7.frozen")
 IMAGE = "skyfetch/px4:jazzy-v1.17.0"
-FILES = ["config/flags.yaml", "config/mission.yaml", "config/safety.yaml", "config/px4_params.yaml",
+FILES = ["config/flags.yaml", "config/mission.yaml", "config/safety.yaml", "config/px4_params.yaml", "config/px4_params_slow_landing.yaml",
          "config/review_poses.json", "sim/worlds/skyfetch_lab.sdf", "sim/worlds/skyfetch_lab_1ms.sdf",
          "scripts/s5c_chain.sh", "scripts/s3_run.sh", "scripts/s5c_hexapod.sh", "scripts/s5c_hexapod.py",
          "scripts/s5a_grasp.py", "models/detector/det_v32_s.onnx", "models/detector/det_v32_s.json",
@@ -31,7 +31,7 @@ FORCED = ["yolo_detector", "low_obstacle_layer", "door_align_crossing", "surface
           "slam_mapping_only", "door_passage_edges", "vision_heading_detections", "yaw_rate_cap",
           "detector_stop_on_return", "explore_until_hexapod_path", "keepout_exact_check",
           "ugv_fetch_chain", "ugv_door_crossing", "ugv_wrist_yaw", "held_check_per_class", "ugv_unknown_blocked",
-          "ugv_lidar_stop_guard", "people_input", "sim_cpu_pinning"]
+          "ugv_lidar_stop_guard", "people_input", "sim_cpu_pinning", "held_check_fingers_first", "slow_final_descent"]
 
 
 def sha(p: Path) -> str:

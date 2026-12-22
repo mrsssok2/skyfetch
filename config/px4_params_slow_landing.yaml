@@ -1,0 +1,8 @@
+# Flag slow_final_descent (user 2026-12-22, after d1 touchdown 0.293 m/s; R15): PX4's own auto-land profile
+# (FlightTaskAuto::_prepareLandSetpoints): descent speed = MPC_Z_VEL_MAX_DN above MPC_LAND_ALT1, MPC_LAND_SPEED below
+# MPC_LAND_ALT2, linear in between (height above home; no range sensor). Applied ON TOP of px4_params.yaml by the run
+# scripts when the flag is on. No safety threshold changes: the touchdown limit stays 0.3 m/s.
+params:
+  MPC_LAND_ALT1: 0.9     # above: MPC_Z_VEL_MAX_DN (0.3 m/s); cruise is 1.0 m
+  MPC_LAND_ALT2: 0.5     # below: MPC_LAND_SPEED
+  MPC_LAND_SPEED: 0.12   # = safety.yaml landing.descent_slow_mps (was 0.25 for the whole descent)

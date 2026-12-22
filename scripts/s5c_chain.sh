@@ -43,7 +43,7 @@ t0=$(date +%s)
 set +e
 OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=${CHAIN_YOLO:-true} LOW_OBST=${CHAIN_LOW_OBST:-true} DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
   SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true DET_STOP_RETURN=${CHAIN_DET_STOP_RETURN:-true} \
-  SIM_CPU_PINNING=${CHAIN_CPU_PINNING:-true} UNTIL_HEX_PATH=${CHAIN_UNTIL_HEX_PATH:-true} KEEPOUT_EXACT=${CHAIN_KEEPOUT_EXACT:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
+  SIM_CPU_PINNING=${CHAIN_CPU_PINNING:-true} SLOW_LANDING=${CHAIN_SLOW_LANDING:-true} UNTIL_HEX_PATH=${CHAIN_UNTIL_HEX_PATH:-true} KEEPOUT_EXACT=${CHAIN_KEEPOUT_EXACT:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
   scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
 set -e
@@ -78,7 +78,7 @@ if [ "$go" = go ]; then
   set +e
   UGV_DOOR_CROSSING=true UGV_WRIST_YAW=${CHAIN_WRIST_YAW:-true} HELD_PER_CLASS=${CHAIN_HELD_PER_CLASS:-true} \
     UGV_UNKNOWN_BLOCKED=${CHAIN_UNKNOWN_BLOCKED:-true} UGV_LIDAR_GUARD=${CHAIN_LIDAR_GUARD:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
-    CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
+    CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${CHAIN_HELD_FINGERS_FIRST:-true} scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   set -e
   echo "hexapod phase rc=$rc2 wall_s=$(( $(date +%s) - t1 ))"; tail -8 "$out/hexapod.log" | cut -c1-1500
