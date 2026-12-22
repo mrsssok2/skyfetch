@@ -86,6 +86,8 @@ def test_saved_dev_frames():
                 if key in KNOWN_MISCLASSIFIED:          # stays visible: if the rule ever changes, this fails
                     assert res["held"] is not name.startswith("held"), (key, "known limitation no longer holds")
                     continue
-                assert res["held"] is name.startswith("held"), (tag, res)
+                walk = (r.get("walk_probe") or {}).get("walk") or {}
+                truly_held = name.startswith("held") and not (name == "held_after_walk" and walk.get("aborted"))
+                assert res["held"] is truly_held, (tag, res)   # an aborted walk (fingers closed) = the cone fell
                 n += 1
     assert n >= 28
