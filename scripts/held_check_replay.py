@@ -51,8 +51,8 @@ def chain_cases(skipped):
             continue
         w = c.get("walk") or {}
         tf = h.get("target_final") or {}
-        if c.get("result") == "DELIVERED":
-            truth = True
+        if c.get("result") == "DELIVERED" or any(e[1] == "put_down" for e in c.get("events") or []):
+            truth = True                    # a put-down followed the check: the object was held at the check
         elif w.get("aborted") and "fingers closed" in (w.get("abort_why") or ""):
             truth = False
         else:
