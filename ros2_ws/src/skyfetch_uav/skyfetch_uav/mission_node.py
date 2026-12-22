@@ -357,7 +357,8 @@ class MissionNode(Node):
                 return                                   # wait for the first map + ground truth
             need = int(self.get_parameter("expect_people").value)
             if need and len(self.people) < need:         # never fly while a spawned person is not seen by the input
-                if t > 60.0:
+                self.people_wait_t0 = getattr(self, "people_wait_t0", None) or t
+                if t - self.people_wait_t0 > 60.0:      # 60 s of OUR waiting (not absolute sim time: s03 2026-12-22)
                     self.finish(f"no people input: {len(self.people)} of {need} reported after 60 s (not started)")
                 return
             self.t_start = t
