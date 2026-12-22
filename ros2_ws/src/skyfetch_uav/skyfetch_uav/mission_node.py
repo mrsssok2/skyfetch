@@ -414,7 +414,7 @@ class MissionNode(Node):
                     return
             else:
                 self.floor_since = None
-        if self.mission.state == "DONE" and not s["armed"]:
+        if self.mission.state == "DONE" and not s["armed"] and self.case is None:   # case mode: the case clock ends it
             self.finish("done")
 
     # ---- S7 safety case mode ------------------------------------------------------------------------------------
