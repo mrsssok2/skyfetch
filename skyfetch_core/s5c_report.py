@@ -93,12 +93,26 @@ def _summary(path):
     return out
 
 
-def _poses(path):
-    """object_poses*.txt -> {name: (x, y, z)}"""
+def _blocks(path):
+    """object_poses*.txt -> [(name, block text)], one per '== name' header (INC-2026-12-23-11)."""
     if not os.path.exists(path):
-        return {}
-    txt = open(path).read()
-    return {n: tuple(float(v) for v in xyz.split()) for n, xyz in re.findall(r"== (\S+)\n.*?\[\s*([-\d.e ]+)\]", txt, re.S)}
+        return []
+    parts = re.split(r"^== (\S+)\s*$", open(path).read(), flags=re.M)
+    return list(zip(parts[1::2], parts[2::2]))
+
+
+def _poses(path):
+    """object_poses*.txt -> {name: (x, y, z)}; a header without a pose is left out (never the next one's pose)."""
+    out = {}
+    for n, b in _blocks(path):
+        m = re.search(r"\[\s*([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)\s*\]", b)
+        if m:
+            out[n] = tuple(float(v) for v in m.groups())
+    return out
+
+
+def _missing_poses(path) -> list:
+    return [n for n, b in _blocks(path) if not re.search(r"\[\s*[-\d.e]+\s+[-\d.e]+\s+[-\d.e]+\s*\]", b)]
 
 
 def drone_phases(d: dict) -> list:
@@ -139,12 +153,16 @@ def report(run: str) -> dict:
     tname = f"obj_{t['class']}_{t['color'] or 'none'}" if t else None
     tgt_final = end.get(tname)[:2] if tname and end.get(tname) else None
     moved = max([math.hypot(end[n][0] - start[n][0], end[n][1] - start[n][1]) for n in start if n in end] or [0.0])
+    missing_end = [n for n in start if n not in end]          # INC-2026-12-23-11: unknown is not "moved"
     picked = any(e[1] == "grasped" for e in chain.get("events") or [])
     pe, fg = d.get("px4_end") or {}, d.get("final_gt") or [math.nan, math.nan]
     sim_total = (d.get("sim_s") or 0.0) + ((h or {}).get("hexapod_sim_s") or 0.0)
     budget = load_yaml("mission.yaml")["mission"]["time_budget_s"]
     sc_res = score_mission(sc["expect"], reported, tgt_final, moved, picked, (fg[0], fg[1]), bool(pe.get("landed")),
                            bool(pe.get("armed", True)), d.get("never") or {}, sim_total, budget)
+    if missing_end:
+        sc_res["reasons"].append("end pose missing: " + ",".join(missing_end))
+        sc_res["pass"] = False
     tf = (h or {}).get("target_final")
     if sc["expect"] == "FETCHED" and tf and (abs(tf["dz_vs_rest"]) > ON_FLOOR_DZ_M or tf["tilt_rad"] > UPRIGHT_TILT_RAD):
         sc_res["reasons"].append(f"target not resting on the floor (dz {tf['dz_vs_rest']}, tilt {tf['tilt_rad']})")
