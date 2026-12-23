@@ -80,21 +80,26 @@ they are regression suites. Details: [docs/results/2026-12-23_s7_exam.md](docs/r
 | m05 run 2: ended in the air | wall time limit ended the node without a land command | the node lands itself, person / hexapod rules apply (`abort_lands`) | d1 with a 30 s limit: landed by the node, 0.119 m/s |
 | m05 run 2: 48 min loop | explore time limit never fired (`explore_t0 = 0.0` read as unset) + a goal giving no new cells re-picked forever | `is None` check; stalled goals blacklisted (`explore_stall_blacklist`) | d5 with a 60 s explore limit: timeout fired, reasons printed |
 | m05 x3: no reason for SEARCH_INCOMPLETE | the report never checked why doors were unusable | per-room reasons, 1.8 m margin unchanged (`search_blocked_reason`) | d5 with a 60 s explore limit: timeout fired, reasons printed |
-| m01 run 2: can tipped over | put down while still swinging (0.57 rad) | **NOT fixed**: the wrist-camera swing signal was shown not to work in Gazebo | - |
+| m01 run 2: can tipped over | put down while still swinging (0.57 rad) | **accepted as part of the swing limit** (user): the wrist-camera swing signal was shown not to work in Gazebo | - |
 | process: target seen in a log | held-out quiet mode did not cover case logs | quiet logs + `scripts/s7_status.sh` | host tests |
 
 ### After the exam: DEV verification (Gazebo, n = 1 each; [docs/results/2026-12-23_s7_fixes_dev.md](docs/results/2026-12-23_s7_fixes_dev.md))
 | d1 can | d2 extinguisher | d3 small box | d4 ask chair | d5 cone | d6 toolbox |
 |---|---|---|---|---|---|
-| FETCHED | FETCHED | FETCHED | REFUSED | FAILED_DROPPED (swing limit) | SEARCH_INCOMPLETE (explorer: no reachable goal, cause not found) |
+| FETCHED | FETCHED | FETCHED | REFUSED | FAILED_DROPPED (swing limit) | SEARCH_INCOMPLETE (open bug R16) |
 
 0 never-events, 0 safety stops, 0 accelerometer timeouts, touchdowns 0.118-0.122 m/s in all 11 dev runs.
 Not re-run: the held-out suites (they are regression suites now; no re-scoring).
 
 ### Known limits
 - **Swinging carry of tall objects** (cone, extinguisher): they can swing out of the grip at the gait frequency
-  (pendulum 1.87-2.08 Hz vs gait 1.6-2.0 Hz); drops are reported, never claimed as FETCHED. The same swing tipped a can
-  at put-down once (above).
+  (pendulum 1.87-2.08 Hz vs gait 1.6-2.0 Hz); drops are reported, never claimed as FETCHED.
+- **Put-down tip-over (part of the same swing limit):** an object still swinging when the carry ends can tip over at
+  the put-down (S7 m01 run 2: a can at 0.57 rad, delivered but lying on its side, scored FAIL). The robot has no
+  working swing sensor yet; the wrist-camera attempt (`put_down_settle`, off) was blind in Gazebo.
+- **Open bug - explorer gives up beside an open door** (design.md R16): 3 dev runs ended SEARCH_INCOMPLETE with
+  "no reachable goal" next to an open door, no safety margin blocking it. Cause not found; reported honestly, never
+  as NOT_FOUND.
 - The drone's pose comes from the simulator (a real drone needs visual-inertial odometry); SLAM runs mapping-only.
 - Teleport-free walking only at 1 ms physics (RTF ~0.4); the drone phase runs at 4 ms.
 - PX4 misses IMU samples while YOLO runs (shared CPU); the detector stops on the way home, touchdown is slowed.
@@ -107,3 +112,6 @@ Not re-run: the held-out suites (they are regression suites now; no re-scoring).
 - Gazebo (Docker image `skyfetch/px4:jazzy-v1.17.0`, one heavy job at a time via `scripts/gpu_lock.sh`):
   `scripts/s5c_chain.sh d1_can tests/dev/s5c_dev_v1.yaml`.
 - The detector weights (`models/detector/det_v32_s.onnx`) and the walking policy are not in the repo (licence).
+
+## Licence
+MIT ([LICENSE](LICENSE)). Third-party material and the licences of the (not included) model weights: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

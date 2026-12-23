@@ -29,3 +29,8 @@ rosbags/
 # OS / editor
 .DS_Store
 .vscode/
+
+# Simulation logs / arrays (always under results/, kept out defensively)
+*.ulg
+*.npy
+*.npz
