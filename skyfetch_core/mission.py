@@ -65,6 +65,10 @@ class Mission:
         e = cfg["explorer"]
         self.explorer = Explorer(self.cam, self.alt, e["lattice_m"], e["headings"], e["min_gain_cells"])
         self.tracker = TargetTracker(cfg["locator"]["confirm_hits"], cfg["locator"]["cluster_m"])
+        self.blocked_reason = flag("search_blocked_reason", overrides)    # INC-2026-12-23-04
+        self.search_reasons = {}
+        self.stall_blacklist = flag("explore_stall_blacklist", overrides)  # INC-2026-12-23-06
+        self.confirm_vote = flag("confirm_class_vote", overrides)   # INC-2026-12-23-01
         self.ugv_client = ugv_client
         self.state, self.result, self.ask, self.target = "IDLE", None, None, None
         self.people: list = []
@@ -369,6 +373,18 @@ class Mission:
         st = self.f.state()
         self._land_at(st.xy, after="done")
 
+    def abort_land(self, why: str) -> None:
+        """INC-2026-12-23-03 (flag abort_lands, used by mission_node): a time limit / abort while airborne -> land now
+        ourselves, at a spot that keeps the person (pad_clear) and hexapod distances (_land_at), never leaving it to
+        PX4's failsafe. On the ground or already landing: nothing to do."""
+        st = self.f.state()
+        self._ev("abort_land", why)
+        self.result = self.result or ABORTED
+        if st.landed or self.f.mode == "landing" or self.state in ("LANDING", "EMERGENCY_LAND", "LAND_APPROACH",
+                                                                   "SAFETY_RETREAT", "DONE"):
+            return
+        self._land_at(st.xy, after="done")
+
     def estop(self) -> None:
         if self.estopped:
             return
@@ -638,7 +654,8 @@ class Mission:
                     self._go_home(); return
         elif self._found():
             return
-        if self.t - (self.explore_t0 or self.t) > self.cfg["uav"]["explore_max_s"]:
+        t0 = self.t if self.explore_t0 is None else self.explore_t0      # INC-2026-12-23-06: 0.0 is a valid start
+        if self.t - t0 > self.cfg["uav"]["explore_max_s"]:
             self._ev("explore_timeout", "")
             self._end_search(NOT_FOUND, "explore_timeout"); return
         g = self._explore_goal(st.xy)
@@ -646,6 +663,8 @@ class Mission:
             self._snapshot("no reachable goal", self._explore_debug(st.xy))   # d2 2026-12-22: replayable offline
             self._end_search(NOT_FOUND, "no reachable goal"); return
         kind, x, y, hd = g
+        if self.stall_blacklist and self._stall_note(g, sum(1 for v in self.map.cells if v >= 0)):
+            return                                       # INC-2026-12-23-06: a goal that gives nothing is dropped
         if not self._fly_to((x, y)):
             self.explorer.blacklist.append((x, y))
             self.fail_count += 1
@@ -654,6 +673,20 @@ class Mission:
             return
         self.goal = g
         self._set("EXPLORE_GO")
+
+    def _stall_note(self, g, known: int) -> bool:
+        """Flag explore_stall_blacklist: the same goal again (within stall_goal_m) with < stall_min_new_cells new known
+        map cells since it was last picked -> blacklist it (True = dropped)."""
+        u = self.cfg["explorer"]
+        last = getattr(self, "_stall_last", None)
+        self._stall_last = (g[1], g[2], known)
+        if last is not None and math.hypot(g[1] - last[0], g[2] - last[1]) <= u["stall_goal_m"] \
+                and known - last[2] < u["stall_min_new_cells"]:
+            self.explorer.blacklist.append((g[1], g[2]))
+            self._ev("explore_stall", f"{g[1]:.2f},{g[2]:.2f} +{known - last[2]} cells")
+            self._stall_last = None
+            return True
+        return False
 
     def _s_explore_go(self, st) -> None:
         if self._found():
@@ -684,7 +717,8 @@ class Mission:
     def _found(self) -> bool:
         if self.awaiting_path:
             return False                             # already confirmed; exploring for the hexapod's route
-        tr = self.tracker.confirmed(self.ask["class"], self.ask.get("color"))
+        tr = self.tracker.confirmed(self.ask["class"], self.ask.get("color"),
+                                    min_share=self.cfg["locator"]["confirm_min_share"] if self.confirm_vote else None)
         if tr is None:
             return False
         if self.f.in_door_crossing():                # never stop inside a door: confirm at the exit point
@@ -788,7 +822,16 @@ class Mission:
             else:                                    # never claim NOT_FOUND for a search that did not cover everything
                 result = SEARCH_INCOMPLETE
                 self.unreached_rooms = rooms
-                self._ev("search_incomplete", f"rooms={','.join(rooms)} frontiers={nfr} why={why}")
+                extra = ""
+                if self.blocked_reason:                  # INC-2026-12-23-04: say why each room was not reached
+                    from skyfetch_core import search_reason as SR
+                    try:
+                        fd = {d.get("name") for d in self.doors() if isinstance(d, dict) and d.get("name")} or None
+                    except Exception:                    # noqa: BLE001 - report only
+                        fd = None
+                    self.search_reasons = SR.explain(rooms, self.people, self.ugv_xy, self.s.c, self.cfg["uav"], fd)
+                    extra = " reasons=" + "; ".join(f"{k}: {' | '.join(v)}" for k, v in self.search_reasons.items())
+                self._ev("search_incomplete", f"rooms={','.join(rooms)} frontiers={nfr} why={why}{extra}")
         self.result = result
         self.after_land = "done"
         self.f.hold(); self.f.fixed_yaw = None

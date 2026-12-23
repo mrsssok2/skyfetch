@@ -46,8 +46,16 @@ class TargetTracker:
         best.points.append(tuple(point))
         return best
 
-    def confirmed(self, cls: str, color: str | None = None) -> Track | None:
-        """Best confirmed track of the asked class (and colour, if given)."""
+    def share(self, t: Track) -> float:
+        """t's hits / all hits (any class or colour) within cluster_m of t's mean: the same object seen as others."""
+        m = t.mean
+        n = sum(1 for o in self.tracks for p in o.points if math.hypot(p[0] - m[0], p[1] - m[1]) <= self.cluster_m)
+        own = sum(1 for p in t.points if math.hypot(p[0] - m[0], p[1] - m[1]) <= self.cluster_m)
+        return own / n if n else 0.0
+
+    def confirmed(self, cls: str, color: str | None = None, min_share: float | None = None) -> Track | None:
+        """Best confirmed track of the asked class (and colour, if given). min_share (flag confirm_class_vote,
+        INC-2026-12-23-01): the asked label must also be that share of every detection at the spot."""
         ok = [t for t in self.tracks if t.cls == cls and (color is None or t.color == color)
-              and len(t.points) >= self.confirm_hits]
+              and len(t.points) >= self.confirm_hits and (min_share is None or self.share(t) >= min_share)]
         return max(ok, key=lambda t: len(t.points)) if ok else None

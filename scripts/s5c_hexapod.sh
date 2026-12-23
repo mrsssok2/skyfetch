@@ -62,7 +62,8 @@ print(f'x: {sr*cp*cy-cr*sp*sy}, y: {cr*sp*cy+sr*cp*sy}, z: {cr*cp*sy-sr*sp*cy}, 
       --req 'sdf_filename: \"$f\" name: \"$n\" pose: {position: {x: $x, y: $y, z: $z}, orientation: {$q}}'" \
       >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn $n failed"; exit 8; }
 done < "$out/spawn.tsv"
-echo "spawned: $(cut -f1,3,4 "$out/spawn.tsv" | tr '\t\n' ' ;')"
+if [ "${HELDOUT:-false}" = true ]; then echo "spawned: $(wc -l < "$out/spawn.tsv") models (held-out: details hidden)"   # INC-2026-12-23-07
+else echo "spawned: $(cut -f1,3,4 "$out/spawn.tsv" | tr '\t\n' ' ;')"; fi
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /wrist_camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image /wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo \
      /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \
@@ -102,11 +103,12 @@ PYO
   fi
 fi
 set +e
-dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} UGV_UNKNOWN_BLOCKED=${UGV_UNKNOWN_BLOCKED:-false} UGV_LIDAR_GUARD=${UGV_LIDAR_GUARD:-false} PEOPLE_INPUT=${PEOPLE_INPUT:-false} CARRY_SMOOTH=${CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${HELD_FINGERS_FIRST:-false} WALK_FINE=${WALK_FINE:-0} WRIST_YAW_SQUARE=${WRIST_YAW_SQUARE:-false} GRIP_REGRASP=${GRIP_REGRASP:-false} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
+dx "cd /home/ubuntu/skyfetch && source ros2_ws/install/setup.bash && UGV_DOOR_CROSSING=${UGV_DOOR_CROSSING:-false} UGV_WRIST_YAW=${UGV_WRIST_YAW:-false} HELD_PER_CLASS=${HELD_PER_CLASS:-false} UGV_UNKNOWN_BLOCKED=${UGV_UNKNOWN_BLOCKED:-false} UGV_LIDAR_GUARD=${UGV_LIDAR_GUARD:-false} PEOPLE_INPUT=${PEOPLE_INPUT:-false} CARRY_SMOOTH=${CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${HELD_FINGERS_FIRST:-false} WALK_FINE=${WALK_FINE:-0} WRIST_YAW_SQUARE=${WRIST_YAW_SQUARE:-false} GRIP_REGRASP=${GRIP_REGRASP:-false} HANDOFF_OWN_POSITION=${HANDOFF_OWN_POSITION:-false} PUT_DOWN_SETTLE=${PUT_DOWN_SETTLE:-false} timeout 7000 python3 scripts/s5c_hexapod.py $cin $din" \
   > "$out/run.log" 2>&1
 rc=$?
 set -e
-grep -a '^RESULT' "$out/run.log" | cut -c1-3000 || { tail -20 "$out/run.log"; true; }
+if [ "${HELDOUT:-false}" = true ]; then echo "result written to hexapod.json (held-out: not printed)"
+else grep -a '^RESULT' "$out/run.log" | cut -c1-3000 || { tail -20 "$out/run.log"; true; }; fi
 {
   echo "rc=$rc wall_s=$(( $(date +%s) - t0 ))"
   scripts/host_summary.sh "$out/host.tsv"   # host_summary

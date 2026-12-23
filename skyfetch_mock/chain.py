@@ -194,6 +194,8 @@ class MockPort:
     def walk(self, pts, yaw, speed, door=None, guard=None):
         """Kinematic carry walk (0.02 m per 0.25 s); the held object follows unless a drop is injected.
         door (flag ugv_door_crossing): the Follower drives a kinematic robot at 20 Hz (door stops, alignment)."""
+        self.swing_t0 = None                             # mock_swing: the swing starts when the walk ends
+        self.swinging = True
         n0 = self.teleports
         if door is not None:
             from skyfetch_core.walk_follow import Follower
@@ -229,6 +231,28 @@ class MockPort:
             self.t += 0.02 / speed
         return {"done": True, "max_cmd_speed": speed, "steps": self.teleports - n0}
 
+    def swing_frame(self):
+        """Wrist depth frame with the held object's blank region (test hook mock_swing: after the carry it swings
+        30 px decaying with tau 2 s at 2 Hz, or 'forever' undamped). Returns (t, depth)."""
+        if self.held is None:
+            return self.t, np.full((240, 320), 0.3)
+        if not getattr(self, "swinging", False):
+            return self.t, self._blank(0.0)
+        t0 = getattr(self, "swing_t0", None)
+        if t0 is None:
+            t0 = self.swing_t0 = self.t
+        tt = self.t - t0
+        mode = getattr(self, "mock_swing", False)
+        a = 0.0 if not mode else 30 * (1.0 if mode == "forever" else math.exp(-tt / 2.0)) * math.cos(4 * math.pi * tt)
+        return self.t, self._blank(a)
+
+    @staticmethod
+    def _blank(a):
+        yy, xx = np.mgrid[0:240, 0:320]
+        d = np.full((240, 320), 0.3)
+        d[(xx - 160 - a) ** 2 + (yy - 120) ** 2 <= 1600] = np.nan
+        return d
+
     def held_check(self, cls, per_class=False, fingers_first=False):
         held = self.held is not None and not self.blind
         return {"held": held, "why": "mock wrist: object between the fingers" if held else "mock wrist: no object"}
@@ -250,7 +274,8 @@ class MockPort:
         return (self.held_b[0], self.held_b[1], 0.05)
 
 
-def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, drone_override=None, port_kw=None) -> dict:
+def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, drone_override=None, port_kw=None,
+              mock_swing=False) -> dict:
     t0 = time.time()
     ov = dict(FLAGS6, **{k: v for k, v in (overrides or {}).items() if k != "carry_mode"})
     sim, drone = drone_phase(sc, seed, ov)
@@ -262,6 +287,7 @@ def run_chain(sc: dict, seed: int = 0, drop_after_steps=None, overrides=None, dr
     kw = dict({"drop_after_steps": drop_after_steps}, **(port_kw or {}))
     port = MockPort(sim.objects, sc["ask"]["class"], sc["ask"].get("color"), **kw)
     port.people = list(sim.people)
+    port.mock_swing = mock_swing
     rec = FC.Chain(port, sim.cfg, flags=ov).run(h)
     reported = FETCHED if rec["result"] == "DELIVERED" else rec["result"]
     tgt = (sim.objects[0]["x"], sim.objects[0]["y"]) if sc.get("target") else None

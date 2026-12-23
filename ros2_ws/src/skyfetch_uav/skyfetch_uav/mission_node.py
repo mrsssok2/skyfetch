@@ -46,6 +46,9 @@ from skyfetch_uav.px4_ros import Px4Ros
 LIDAR_Z = 0.15
 
 
+# INC-2026-12-23-01 / -03 / -04: passed by s3_run.sh / s7_safety.sh DRONE_FLAGS, forced on by s5c_chain.sh
+NEW_DRONE_FLAGS = ("confirm_class_vote", "abort_lands", "search_blocked_reason", "explore_stall_blacklist")
+
 class MissionNode(Node):
     def __init__(self):
         super().__init__("uav_mission", parameter_overrides=[Parameter("use_sim_time", Parameter.Type.BOOL, True)])
@@ -75,6 +78,8 @@ class MissionNode(Node):
         self.declare_parameter("people_input", False)                # user 2026-12-22: /skyfetch/people (ground truth)
         self.declare_parameter("expect_people", 0)                   # people spawned: no start until all are reported
         self.declare_parameter("landing_rate_guard", False)          # INC-2026-12-22-12
+        for k in NEW_DRONE_FLAGS:                                    # S7 exam fixes (user 2026-12-23)
+            self.declare_parameter(k, False)
         # S7 safety harness (user 2026-12-22): run ONE safety case (skyfetch_core.safety_case) instead of a mission
         self.declare_parameter("safety_case_file", "")
         self.declare_parameter("safety_case_id", "")
@@ -86,7 +91,7 @@ class MissionNode(Node):
                                     "yolo_detector", "low_obstacle_layer", "vision_heading_detections",
                                     "yaw_rate_cap", "detector_low_priority", "detector_stop_on_return",
                                     "diag_skip_inference", "explore_until_hexapod_path", "keepout_exact_check", "people_input",
-                                    "landing_rate_guard")}
+                                    "landing_rate_guard") + NEW_DRONE_FLAGS}
         self.det_stopped_at = None               # sim time when inference stopped (flag detector_stop_on_return)
         self.vyaw = perception.YawHistory()      # external-vision heading (= /uav/gt_odom, what ev_bridge sends PX4)
         self.out = self.get_parameter("out").value
@@ -377,8 +382,22 @@ class MissionNode(Node):
             st = self.mission.f.state()
             self.poses.add(t, st.x, st.y, st.z, self.mission.f.heading_enu())
         if time.time() - self.wall0 > self.get_parameter("wall_timeout_s").value:
-            self.finish("wall timeout")
-            return
+            s0 = self.px4.status() if self.mission is not None else None
+            airborne = s0 is not None and s0["armed"] and not s0["landed"]
+            if not (self.overrides["abort_lands"] and (airborne or getattr(self, "abort", None))):
+                self.finish("wall timeout")
+                return
+            # INC-2026-12-23-03: land ourselves first (person + hexapod rules), end once landed + disarmed
+            abort_max_s = 300.0
+            if getattr(self, "abort", None) is None:
+                self.abort = {"why": "wall timeout", "wall": time.time()}
+                self.mission.abort_land("wall timeout")
+            elif not airborne and not s0["armed"]:
+                self.finish("wall timeout (landed by the node)")
+                return
+            elif time.time() - self.abort["wall"] > abort_max_s:
+                self.finish("wall timeout: the node's abort landing not confirmed within 300 s")
+                return
         if self.mission is None:
             if not (self.px4.connect() and self.px4.ready()):
                 return
@@ -598,7 +617,7 @@ class MissionNode(Node):
             r["closed_doors"] = m.closed_doors
             ok, rooms, nfr = m.search_status()
             r["search"] = {"complete": ok, "unreached_rooms": rooms, "frontier_cells_in_fence": nfr,
-                           "reported_unreached": m.unreached_rooms}
+                           "reported_unreached": m.unreached_rooms, "why_unreached": m.search_reasons}
             r["rooms"] = rooms_explored(self.truth, self.grid)
             r["doors_found"] = doors_found(m.events)
             r["flight_events"] = [e for e in m.f.events if e[1] != "clamp"][-40:]
@@ -608,6 +627,8 @@ class MissionNode(Node):
                      for k, g in (("mission_0.1", self.grid), ("doors_0.05", self.fine))}
         r["slam_diag"] = {"summary": self.diag.summary(), "tf": self.diag.tf, "maps": self.diag.maps}
         r["target"] = None if self.watch is None or m is None else self.watch.summary(m)
+        r["found_xy"] = (None if m is None or m.target is None or m.result != "FOUND"    # the mission's own position
+                         else [round(v, 3) for v in m.target.mean[:2]])            # (INC-2026-12-23-02)
         if self.det is not None:
             ms = sorted(self.det_ms)
             r["detector"] = {"frames": self.det_frames, "ms_median": ms[len(ms) // 2] if ms else None,

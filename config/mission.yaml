@@ -55,11 +55,14 @@ detector:                      # flag yolo_detector (S4): det_v32_s via onnxrunt
   tiling: true                 # 2x2 tiling (user-approved 2026-12-21, dev-tuned on the S4 rig frames: small_box 5/26 -> 25/26)
 locator:
   confirm_hits: 3
+  confirm_min_share: 0.6       # flag confirm_class_vote: asked label >= this share of all detections within cluster_m
   cluster_m: 0.3
 explorer:
   lattice_m: 0.8
   headings: 8
   min_gain_cells: 12
+  stall_goal_m: 0.3            # flag explore_stall_blacklist: same goal again within this ...
+  stall_min_new_cells: 6       # ... with fewer new known cells since it was last picked -> blacklisted
 ugv:
   speed_mps: 0.10              # gurdy2 policy, Nav2 limit 0.15; measured typical ~0.1
   carry_speed_mps: 0.08        # = safety.yaml payload.ugv_carry_max_mps
@@ -90,6 +93,11 @@ ugv:
   door_scan_max_shift_m: 0.25
   door_min_width_m: 0.80
 fetch_chain:                   # S5c (flag ugv_fetch_chain, design.md §12.18)
+  settle_offset_px: 8          # flag put_down_settle (INC-2026-12-23-05): blank-region centroid within this of the
+  settle_motion_px: 4          #   post-lift reference AND moving less than this over settle_window_s -> release
+  settle_window_s: 1.0
+  settle_timeout_s: 12.0       # not settled by then: put down anyway (slowly), logged settle_timeout
+  settle_descent_s: 2.0        # arm descent time after settling (was 0.4 s: a fast descent re-excites the swing)
   step_out_m: 0.05             # teleport step, gripper empty (paced at ugv.speed_mps)
   step_carry_m: 0.01           # teleport step while holding (paced at ugv.carry_speed_mps); set by the carry-slip probe
   carry_mode: walk             # design.md §12.19 (user 2026-12-21): teleport carry drops the object (S5c probe, INC-2026-12-21-05)

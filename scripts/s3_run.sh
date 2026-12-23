@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# INC-2026-12-23-07: in held-out mode (HELDOUT=true, set by s5c_chain.sh / s7_safety.sh) the logs never show scenario content
+quiet() { [ "${HELDOUT:-false}" = true ]; }
 # S3 Gazebo runs (drone only, 4 ms physics, user 2026-12-20), ONE container, under the shared lock for the whole run.
 #   scripts/s3_run.sh doorway     EV axis check + doorway position-hold check (scripts/s3_doorway.py)
 #   scripts/s3_run.sh explore     full exploration of skyfetch_lab with lidar + slam_toolbox, return, land (mission_node)
@@ -83,7 +85,7 @@ if [ -n "${TARGET:-}" ]; then
       --req 'sdf_filename: \"$cin/target.sdf\" name: \"skyfetch_target\" \
       pose: {position: {x: $T_X, y: $T_Y, z: $T_Z}}'" > "$out/target_spawn.txt" 2>&1 || { echo "target spawn failed"; exit 8; }
   dx "gz model -m skyfetch_target -p" >> "$out/target_spawn.txt" 2>&1 || true
-  echo "target $TARGET (z $T_Z) spawned:"; tail -6 "$out/target_spawn.txt"
+  if quiet; then echo "target spawned (held-out: details hidden)"; else echo "target $TARGET (z $T_Z) spawned:"; tail -6 "$out/target_spawn.txt"; fi
   TARGET_ARGS="-p ask_class:=$T_CLS -p ask_color:=$T_COL -p target_class:=$T_CLS -p target_color:=$T_COL -p target_x:=$T_X -p target_y:=$T_Y"
 fi
 # S4b+ (user 2026-12-21): SCENARIO=<dev yaml> spawns every object of its first scenario with the gurdy3 models
@@ -116,7 +118,8 @@ PY
   done < "$out/objects.tsv"
   sleep 2
   for n in $(grep -v '^ARGS' "$out/objects.tsv" | cut -f1); do echo "== $n"; dx "gz model -m $n -p" 2>&1 | grep -A2 Pose; done > "$out/object_poses.txt" || true
-  echo "scenario $SCENARIO: $(grep -vc '^ARGS' "$out/objects.tsv") objects spawned; $TARGET_ARGS"
+  if quiet; then echo "scenario: $(grep -vc '^ARGS' "$out/objects.tsv") objects spawned (held-out: details hidden)"
+  else echo "scenario $SCENARIO: $(grep -vc '^ARGS' "$out/objects.tsv") objects spawned; $TARGET_ARGS"; fi
 fi
 # S5c drone phase (UGV_HOME=true, design.md §12.18): a static stand-in for the hexapod at home; the node keeps the uav_ugv
 # distance from it and the never-monitor checks it
@@ -208,10 +211,10 @@ else
      -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} \
      -p detector_low_priority:=${DET_LOWPRIO:-false} -p detector_stop_on_return:=${DET_STOP_RETURN:-false} \
      -p explore_until_hexapod_path:=${UNTIL_HEX_PATH:-false} -p keepout_exact_check:=${KEEPOUT_EXACT:-false} -p people_input:=${PEOPLE_INPUT:-false} -p landing_rate_guard:=${LAND_GUARD:-false} -p expect_people:=$EXPECT_PEOPLE \
-     -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $TARGET_ARGS" \
+     -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $(for f in ${DRONE_FLAGS:-}; do printf -- '-p %s:=true ' $f; done) $TARGET_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?
-  grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000
+  if quiet; then echo "RESULT written to explore.json (held-out: not printed)"; else grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000; fi
 fi
 # PX4 end state (land detector inputs: explore run 1 never detected a floor landing) + the flight log (ulog)
 PXE="cd /opt/px4/build/px4_sitl_default && for tp in vehicle_land_detected hover_thrust_estimate vehicle_thrust_setpoint \

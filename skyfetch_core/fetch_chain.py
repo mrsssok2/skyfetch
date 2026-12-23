@@ -32,11 +32,28 @@ def grid_from(d: dict) -> G.Grid:
     return g
 
 
-def make_handoff(drone: dict, ask: dict) -> dict:
-    """Handoff from the drone phase's result (mission_node explore.json or the mock). Only what the robots know."""
+def valid_xy(xy) -> bool:
+    """A usable hand-off position: two finite numbers inside the world."""
+    from skyfetch_core import world_spec as W
+    try:
+        x, y = float(xy[0]), float(xy[1])
+    except (TypeError, ValueError, IndexError):
+        return False
+    return math.isfinite(x) and math.isfinite(y) and 0.0 <= x <= W.SIZE and 0.0 <= y <= W.SIZE
+
+
+def make_handoff(drone: dict, ask: dict, own_position: bool = False) -> dict:
+    """Handoff from the drone phase's result (mission_node explore.json or the mock). Only what the robots know.
+    own_position (flag handoff_own_position, INC-2026-12-23-02): the position is the mission's own confirmed track
+    (found_xy), never the scoring watcher's; FOUND without a valid one is not claimed (FAILED_NO_POSITION)."""
     t = drone.get("target") or {}
-    return {"result": drone["result"], "ask": {"class": ask["class"], "color": ask.get("color")},
-            "estimate": t.get("estimate_xy"), "map": drone["map"], "low_cells": drone.get("low_cells") or [],
+    result, est = drone["result"], t.get("estimate_xy")
+    if own_position:
+        est = drone.get("found_xy")
+        if result == FOUND and not valid_xy(est):
+            result, est = "FAILED_NO_POSITION", None
+    return {"result": result, "ask": {"class": ask["class"], "color": ask.get("color")},
+            "estimate": est, "map": drone["map"], "low_cells": drone.get("low_cells") or [],
             "people": drone.get("people") or [],
             "drone": {"xy": drone["drone_xy"], "landed": bool(drone["landed"]), "armed": bool(drone["armed"])}}
 
@@ -189,6 +206,8 @@ class Chain:
         self.wrist_yaw = flag("ugv_wrist_yaw", overrides=flags)              # toolbox handle yaw + re-view
         self.yaw_classes = yaw_classes(flags)
         self.grip_check = flag("grip_width_regrasp", overrides=flags)        # INC-2026-12-22-14
+        self.settle = flag("put_down_settle", overrides=flags)              # INC-2026-12-23-05
+        self._swing_ref = None
         self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)
         self.people = flag("people_input", overrides=flags)                    # person discs from the handoff
@@ -353,7 +372,10 @@ class Chain:
             self._ev("uav_ugv_wait", why)
             return self._finish("FAILED_UAV_NOT_LANDED", why)
         self.cls = h["ask"]["class"]
-        est = tuple(h["estimate"])
+        if not valid_xy(h.get("estimate")):                 # INC-2026-12-23-02: never crash on a missing position
+            self._ev("no_position", str(h.get("estimate")))
+            return self._finish("FAILED_NO_POSITION", "the drone's FOUND carries no valid position: the hexapod does not move")
+        est = tuple(h["estimate"][:2])
         g = grid_from(h["map"])
         blocked = blocked_for_hexapod(g, h, self.cfg, exclude_xy=est, unknown_blocked=self.unknown_blocked, people=self.people)
         x0, y0, yaw0 = self.p.pose()
@@ -398,6 +420,10 @@ class Chain:
         else:
             return self._finish("FAILED_GRASP", f"{self.u['max_grasp_tries']} tries")
         self._m0 = self.p.measure()
+        if self.settle:                                          # reference: the object at rest just after the lift
+            from skyfetch_core import settle as ST
+            self.p.wait(1.0)
+            self._swing_ref = ST.blank_centroid(self.p.swing_frame()[1])
         self._phase("carry")
         x, y, yaw = self.p.pose()
         blocked_c = blocked_for_hexapod(g, h, self.cfg, exclude_xy=(x, y), unknown_blocked=self.unknown_blocked, people=self.people)
@@ -438,6 +464,8 @@ class Chain:
             return self._finish("FAILED_DROPPED", "the wrist look after the carry does not show the object held")
         self._ev("held_confirmed", hc.get("why", ""))
         self._phase("put_down")
+        if self.settle:
+            self._settle()
         self._put_down(pl)
         cf = self.p.confirm_put_down(self.cls, aim)
         self.rec["put_down_check"] = cf
@@ -487,9 +515,28 @@ class Chain:
         self.p.arm([wps[0]], 1.0)
         return False
 
+    def _settle(self):
+        """Wait (at the carry pose) until the held object stops swinging; never settled -> logged, put down anyway."""
+        from skyfetch_core import settle as ST
+        m = ST.SwingMeter(self._swing_ref, self.c["settle_offset_px"], self.c["settle_motion_px"], self.c["settle_window_s"])
+        t0 = self.p.now()
+        while True:
+            t, d = self.p.swing_frame()
+            m.add(t, ST.blank_centroid(d))
+            if m.settled():
+                break
+            if t - t0 >= self.c["settle_timeout_s"]:
+                break
+            self.p.wait(0.1)
+        ok = m.settled()
+        self.rec["settle"] = {"settled": ok, "waited_s": round(self.p.now() - t0, 2), "ref": self._swing_ref,
+                              "offset_px": None if m.offset() is None else round(m.offset(), 1),
+                              "motion_px": None if m.motion() is None else round(m.motion(), 1), "frames": len(m.rows)}
+        self._ev("settled" if ok else "settle_timeout", str(self.rec["settle"]["waited_s"]))
+
     def _put_down(self, pl):
         wps, ig = pl["waypoints"], pl["i_grasp"]
-        self.p.arm(list(reversed(wps[ig:-1])), 0.4)             # back down to the grasp pose (object on the floor)
+        self.p.arm(list(reversed(wps[ig:-1])), self.c["settle_descent_s"] if self.settle else 0.4)   # slow if settling
         self.p.wait(0.5)
         self.p.gripper(GRIP_OPEN)
         self.p.wait(1.0)

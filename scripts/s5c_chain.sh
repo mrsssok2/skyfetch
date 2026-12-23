@@ -43,6 +43,7 @@ t0=$(date +%s)
 set +e
 OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=${CHAIN_YOLO:-true} LOW_OBST=${CHAIN_LOW_OBST:-true} DOOR_ALIGN=true SURFACE_CLEAR=true DOOR_EDGES=true \
   SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true DET_STOP_RETURN=${CHAIN_DET_STOP_RETURN:-true} \
+  DRONE_FLAGS=${CHAIN_DRONE_FLAGS-"confirm_class_vote abort_lands search_blocked_reason explore_stall_blacklist"} \
   SIM_CPU_PINNING=${CHAIN_CPU_PINNING:-false} SLOW_LANDING=${CHAIN_SLOW_LANDING:-true} LAND_GUARD=${CHAIN_LAND_GUARD:-true} UNTIL_HEX_PATH=${CHAIN_UNTIL_HEX_PATH:-true} KEEPOUT_EXACT=${CHAIN_KEEPOUT_EXACT:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
   scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
@@ -81,13 +82,16 @@ if [ "$go" = go ]; then
     UGV_UNKNOWN_BLOCKED=${CHAIN_UNKNOWN_BLOCKED:-true} UGV_LIDAR_GUARD=${CHAIN_LIDAR_GUARD:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
     CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${CHAIN_HELD_FINGERS_FIRST:-true} \
     WRIST_YAW_SQUARE=${CHAIN_WRIST_YAW_SQUARE:-true} GRIP_REGRASP=${CHAIN_GRIP_REGRASP:-true} \
+    HANDOFF_OWN_POSITION=${CHAIN_HANDOFF_OWN_POSITION:-true} PUT_DOWN_SETTLE=${CHAIN_PUT_DOWN_SETTLE:-true} \
     timeout $HEX_TIMEOUT_S scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   if [ ! -s "$out/hexapod/hexapod.json" ]; then            # reliability pass: the run always ends with a result
     mkdir -p "$out/hexapod"
     python3 - "$out/hexapod/hexapod.json" "$rc2" <<'PYT'
 import json, sys
-json.dump({"chain": {"result": "FAILED_TIMEOUT", "why": f"hexapod phase ended without a result (rc {sys.argv[2]}; 124 = outer timeout)",
+rc = sys.argv[2]                       # INC-2026-12-23-02: label by the real cause ("124" = the outer timeout fired)
+res = "FAILED_TIMEOUT" if rc == "124" else "FAILED_CRASH"
+json.dump({"chain": {"result": res, "why": f"hexapod phase ended without a result (rc {rc})",
                      "phases": [], "events": []}}, open(sys.argv[1], "w"), indent=1)
 PYT
   fi

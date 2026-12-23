@@ -34,14 +34,16 @@ def handoff_from_drone_dir(d: str, ask: dict) -> dict:
     low = (j.get("low_obstacles") or {}).get("recorded_cells") or []
     pe = j.get("px4_end") or {}
     drone = {"result": j["result"], "target": {"estimate_xy": (j.get("target") or {}).get("estimate_xy")},
+             "found_xy": j.get("found_xy"),
              "map": j["maps"]["mission_0.1"], "low_cells": low, "drone_xy": pe.get("xy"),
              "landed": pe.get("landed", False), "armed": pe.get("armed", True),
              "people": ((j.get("people") or {}).get("last") or []) if (j.get("people") or {}).get("flag") else []}
-    return FC.make_handoff(drone, ask)
+    return FC.make_handoff(drone, ask, own_position=os.environ.get("HANDOFF_OWN_POSITION", "false") == "true")
 
 
 class GazeboPort:
     def __init__(self, node, base_z, target_name, out):
+        self.swing_log = []                                # [sim t, GT object tilt] per settle frame
         self.n, self.base_z, self.target, self.out = node, base_z, target_name, out
         self.walk_rows = []
         self.poses = []                                    # every commanded pose (route clearance report)
@@ -146,6 +148,13 @@ class GazeboPort:
             dec["err_deg_report_only"] = round(math.degrees(TY.circ_err(e["yaw"], tb, per)), 2)
         return json.loads(json.dumps(dec, default=lambda o: o.tolist() if isinstance(o, np.ndarray) else str(o)))
 
+    def swing_frame(self):
+        """flag put_down_settle: (sim t, wrist depth). Ground-truth object tilt logged next to it: REPORT ONLY."""
+        d, _, _ = wrist_frame(self.n)
+        o = model_pose(self.target)
+        self.swing_log.append([round(self.n.sim, 3), None if o is None else round(max(abs(o[3]), abs(o[4])), 4)])
+        return self.n.sim, d
+
     def held_check(self, cls, per_class=False, fingers_first=False):
         import numpy as np
         from skyfetch_core import held_check as HC
@@ -221,7 +230,7 @@ def main():
     w0, s0 = time.time(), node.sim
     rp = model_pose("gurdy")                               # S5c probe: teleport at the MEASURED standing height
     port = GazeboPort(node, rp[2] if rp else base_z, tname, out)  # (nominal 0.115 lifted the body 7.5 mm every step)
-    for meth in ("pose", "teleport", "wait", "arm", "gripper", "fingers", "servo", "walk", "wrist_yaw", "held_check",
+    for meth in ("pose", "teleport", "wait", "arm", "gripper", "fingers", "servo", "walk", "wrist_yaw", "held_check", "swing_frame",
                  "confirm_put_down", "measure_door", "own_scan", "measure"):
         f0 = getattr(port, meth, None)
         if f0 is not None:
@@ -235,8 +244,18 @@ def main():
              "held_check_per_class": env("HELD_PER_CLASS"), "ugv_unknown_blocked": env("UGV_UNKNOWN_BLOCKED"),
              "ugv_lidar_stop_guard": env("UGV_LIDAR_GUARD"), "people_input": env("PEOPLE_INPUT"),
              "carry_cmd_smoothing": env("CARRY_SMOOTH"), "held_check_fingers_first": env("HELD_FINGERS_FIRST"),
-             "wrist_yaw_square": env("WRIST_YAW_SQUARE"), "grip_width_regrasp": env("GRIP_REGRASP")}
-    rec = FC.Chain(port, cfg, flags=flags).run(h)
+             "wrist_yaw_square": env("WRIST_YAW_SQUARE"), "grip_width_regrasp": env("GRIP_REGRASP"),
+             "put_down_settle": env("PUT_DOWN_SETTLE")}
+    try:
+        rec = FC.Chain(port, cfg, flags=flags).run(h)
+    except Exception:                                   # INC-2026-12-23-02: a crash is reported as a crash
+        import traceback
+        tb = traceback.format_exc()
+        print(tb, flush=True)
+        json.dump({"chain": {"result": "FAILED_CRASH", "why": tb.strip().splitlines()[-1][:300], "phases": [],
+                             "events": []}, "traceback": tb}, open(os.path.join(out, "hexapod.json"), "w"), indent=1)
+        print("RESULT " + json.dumps({"result": "FAILED_CRASH"}), flush=True)
+        os._exit(4)
     rec["flags"] = flags
     wall, sim = time.time() - w0, node.sim - s0
     node.spin_for(2.0)
@@ -256,6 +275,7 @@ def main():
     res["max_slip_m"] = max(rec["slip"]) if rec["slip"] else None
     res["fingers_end"] = port.fingers()
     res["walk_rows"] = port.walk_rows
+    res["swing_log"] = port.swing_log
     from skyfetch_core.s5c_report import door_crossings          # ground truth, report only
     res["door_crossings"] = {"door_mode": flags["ugv_door_crossing"],
                              "teleport": door_crossings([p[:2] for p in port.poses]),
