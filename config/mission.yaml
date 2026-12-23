@@ -55,7 +55,8 @@ detector:                      # flag yolo_detector (S4): det_v32_s via onnxrunt
   tiling: true                 # 2x2 tiling (user-approved 2026-12-21, dev-tuned on the S4 rig frames: small_box 5/26 -> 25/26)
 locator:
   confirm_hits: 3
-  confirm_min_share: 0.6       # flag confirm_class_vote: asked label >= this share of all detections within cluster_m
+  confirm_beat_ratio: 1.5      # flag confirm_class_vote: asked label hits >= this x the strongest other label within cluster_m
+                               #   (a 0.6 share rule rejected the true d1 can: 19 of 35, Gazebo dev 2026-12-23)
   cluster_m: 0.3
 explorer:
   lattice_m: 0.8

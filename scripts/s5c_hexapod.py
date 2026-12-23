@@ -43,7 +43,8 @@ def handoff_from_drone_dir(d: str, ask: dict) -> dict:
 
 class GazeboPort:
     def __init__(self, node, base_z, target_name, out):
-        self.swing_log = []                                # [sim t, GT object tilt] per settle frame
+        self.swing_log = []                                # [sim t, GT object tilt, joint states] per settle frame
+        self.swing_frames = []
         self.n, self.base_z, self.target, self.out = node, base_z, target_name, out
         self.walk_rows = []
         self.poses = []                                    # every commanded pose (route clearance report)
@@ -150,9 +151,13 @@ class GazeboPort:
 
     def swing_frame(self):
         """flag put_down_settle: (sim t, wrist depth). Ground-truth object tilt logged next to it: REPORT ONLY."""
+        import numpy as np
         d, _, _ = wrist_frame(self.n)
         o = model_pose(self.target)
-        self.swing_log.append([round(self.n.sim, 3), None if o is None else round(max(abs(o[3]), abs(o[4])), 4)])
+        self.swing_log.append([round(self.n.sim, 3), None if o is None else round(max(abs(o[3]), abs(o[4])), 4),
+                               getattr(self.n, "js_full", None)])        # joint states: to find a robot-side signal
+        self.swing_frames.append(np.asarray(d, np.float32))
+        np.save(os.path.join(self.out, "settle_frames.npy"), np.stack(self.swing_frames))
         return self.n.sim, d
 
     def held_check(self, cls, per_class=False, fingers_first=False):

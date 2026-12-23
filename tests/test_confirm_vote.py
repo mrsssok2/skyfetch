@@ -28,7 +28,7 @@ def test_competing_class_at_the_same_spot_blocks_confirmation():
     tr = TargetTracker(3, 0.3)
     _m03_like(tr)
     assert tr.confirmed("small_box", "yellow") is not None              # old rule: fooled
-    assert tr.confirmed("small_box", "yellow", min_share=0.6) is None   # vote: 3 of 12
+    assert tr.confirmed("small_box", "yellow", beat_ratio=1.5) is None  # 3 vs 9 of another label
 
 
 def test_true_target_with_some_confusion_still_confirms():
@@ -37,7 +37,17 @@ def test_true_target_with_some_confusion_still_confirms():
         tr.add("small_box", "yellow", (2.0, 6.0 + 0.01 * i, 0.03))
     tr.add("can", "yellow", (2.02, 6.0, 0.06))
     tr.add("can", "yellow", (2.01, 6.02, 0.06))
-    assert tr.confirmed("small_box", "yellow", min_share=0.6) is not None    # 8 of 10
+    assert tr.confirmed("small_box", "yellow", beat_ratio=1.5) is not None   # 8 vs 2
+
+
+def test_true_target_with_heavy_confusion_still_confirms():
+    """Gazebo dev d1 (2026-12-23, share rule 0.6 rejected it): can/yellow 19, small_box/yellow 7, extinguisher 6, cone 3."""
+    tr = TargetTracker(3, 0.3)
+    for lab, n in ((("can", "yellow"), 19), (("small_box", "yellow"), 7), (("mini_extinguisher", None), 6),
+                   (("mini_cone", None), 3)):
+        for i in range(n):
+            tr.add(lab[0], lab[1], (2.8 + 0.005 * (i % 5), 2.6 + 0.005 * (i % 3), 0.06))
+    assert tr.confirmed("can", "yellow", beat_ratio=1.5) is not None
 
 
 def test_far_detections_do_not_vote():
@@ -46,7 +56,7 @@ def test_far_detections_do_not_vote():
         tr.add("small_box", "yellow", (2.0, 6.0, 0.03))
     for i in range(20):
         tr.add("can", "yellow", (5.0, 1.0, 0.06))
-    assert tr.confirmed("small_box", "yellow", min_share=0.6) is not None
+    assert tr.confirmed("small_box", "yellow", beat_ratio=1.5) is not None
 
 
 def _drone(result, est):

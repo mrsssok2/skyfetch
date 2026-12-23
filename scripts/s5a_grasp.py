@@ -109,6 +109,7 @@ class Rig(Node):
     def _js(self, m):
         for n, p in zip(m.name, m.position):
             self.js[n] = p
+        self.js_full = {"names": list(m.name), "pos": list(m.position), "vel": list(m.velocity), "eff": list(m.effort)}
 
     def spin_for(self, sim_s):
         t0 = self.sim

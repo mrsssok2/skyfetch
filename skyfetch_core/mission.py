@@ -718,7 +718,7 @@ class Mission:
         if self.awaiting_path:
             return False                             # already confirmed; exploring for the hexapod's route
         tr = self.tracker.confirmed(self.ask["class"], self.ask.get("color"),
-                                    min_share=self.cfg["locator"]["confirm_min_share"] if self.confirm_vote else None)
+                                    beat_ratio=self.cfg["locator"]["confirm_beat_ratio"] if self.confirm_vote else None)
         if tr is None:
             return False
         if self.f.in_door_crossing():                # never stop inside a door: confirm at the exit point
