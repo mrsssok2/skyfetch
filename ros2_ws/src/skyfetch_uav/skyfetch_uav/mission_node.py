@@ -63,6 +63,7 @@ class MissionNode(Node):
         self.declare_parameter("target_h", -1.0)            # < 0: geocam.POINT_H of the class (the object's centre)
         self.declare_parameter("camera_seed", 0)
         self.declare_parameter("wall_timeout_s", 3000.0)
+        self.declare_parameter("dev_explore_max_s", -1.0)           # DEV runs only (> 0: replaces uav.explore_max_s)
         self.declare_parameter("door_align_crossing", False)
         self.declare_parameter("surface_clearance_planning", False)
         self.declare_parameter("door_passage_edges", False)
@@ -404,6 +405,8 @@ class MissionNode(Node):
             # the offboard stream must not stop while this thread plans / maps (INC-2026-12-21-04, -03)
             self.guard = StreamGuard(self.px4)
             flight = Flight(self.guard, SafetyFilter(self.scfg), self.cfg, overrides=self.overrides)
+            if self.get_parameter("dev_explore_max_s").value > 0:     # dev verification of SEARCH_INCOMPLETE reasons
+                self.cfg = dict(self.cfg, uav=dict(self.cfg["uav"], explore_max_s=float(self.get_parameter("dev_explore_max_s").value)))
             self.mission = Mission(flight, flight.safety, self.cfg, self.grid, overrides=self.overrides)
             if self.overrides["explore_until_hexapod_path"]:     # the hexapod-route check off the control thread
                 from concurrent.futures import ThreadPoolExecutor

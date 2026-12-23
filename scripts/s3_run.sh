@@ -211,7 +211,8 @@ else
      -p vision_heading_detections:=${VISION_HEADING:-false} -p yaw_rate_cap:=${YAW_CAP:-false} \
      -p detector_low_priority:=${DET_LOWPRIO:-false} -p detector_stop_on_return:=${DET_STOP_RETURN:-false} \
      -p explore_until_hexapod_path:=${UNTIL_HEX_PATH:-false} -p keepout_exact_check:=${KEEPOUT_EXACT:-false} -p people_input:=${PEOPLE_INPUT:-false} -p landing_rate_guard:=${LAND_GUARD:-false} -p expect_people:=$EXPECT_PEOPLE \
-     -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $(for f in ${DRONE_FLAGS:-}; do printf -- '-p %s:=true ' $f; done) $TARGET_ARGS" \
+     -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $(for f in ${DRONE_FLAGS:-}; do printf -- '-p %s:=true ' $f; done) \
+     ${DEV_WALL_TIMEOUT_S:+-p wall_timeout_s:=$DEV_WALL_TIMEOUT_S} ${DEV_EXPLORE_MAX_S:+-p dev_explore_max_s:=$DEV_EXPLORE_MAX_S} $TARGET_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?
   if quiet; then echo "RESULT written to explore.json (held-out: not printed)"; else grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000; fi
