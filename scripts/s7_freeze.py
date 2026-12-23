@@ -32,7 +32,7 @@ FORCED = ["yolo_detector", "low_obstacle_layer", "door_align_crossing", "surface
           "detector_stop_on_return", "explore_until_hexapod_path", "keepout_exact_check",
           "ugv_fetch_chain", "ugv_door_crossing", "ugv_wrist_yaw", "held_check_per_class", "ugv_unknown_blocked",
           "ugv_lidar_stop_guard", "people_input", "held_check_fingers_first", "slow_final_descent", "landing_rate_guard", "wrist_yaw_square", "grip_width_regrasp", "confirm_class_vote", "handoff_own_position", "abort_lands",
-          "search_blocked_reason", "put_down_settle", "explore_stall_blacklist"]
+          "search_blocked_reason", "explore_stall_blacklist"]
 
 
 def sha(p: Path) -> str:

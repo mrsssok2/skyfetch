@@ -206,7 +206,7 @@ class Chain:
         self.wrist_yaw = flag("ugv_wrist_yaw", overrides=flags)              # toolbox handle yaw + re-view
         self.yaw_classes = yaw_classes(flags)
         self.grip_check = flag("grip_width_regrasp", overrides=flags)        # INC-2026-12-22-14
-        self.settle = flag("put_down_settle", overrides=flags)              # INC-2026-12-23-05
+        self.settle = flag("put_down_settle", overrides=flags)              # S7 m01 tip-over (signal NOT valid in Gazebo)
         self._swing_ref = None
         self.held_per_class = flag("held_check_per_class", overrides=flags)
         self.unknown_blocked = flag("ugv_unknown_blocked", overrides=flags)    # unknown cells = walls (user 2026-12-22)

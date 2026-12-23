@@ -152,6 +152,24 @@ class GazeboPort:
     def swing_frame(self):
         """flag put_down_settle: (sim t, wrist depth). Ground-truth object tilt logged next to it: REPORT ONLY."""
         import numpy as np
+        if os.environ.get("DEV_SWING_KICK") == "1" and self.swing_frames and not getattr(self, "_kicked", False) \
+                and len(self.swing_log) == 1:          # DEV diagnostic only: a short yaw pulse to make the object swing
+            from geometry_msgs.msg import Twist
+            self._kicked = True
+            t_end = self.n.sim + 0.8
+            while self.n.sim < t_end:
+                m = Twist()
+                m.angular.z = 0.6
+                self.n.cmd_vel.publish(m)
+                self.n.spin_for(0.05)
+            self.n.cmd_vel.publish(Twist())
+            trace, t_end = [], self.n.sim + 10.0                # 10 s of joint states + GT tilt after the pulse
+            while self.n.sim < t_end:
+                self.n.spin_for(0.05)
+                o = model_pose(self.target)
+                trace.append([round(self.n.sim, 3), None if o is None else [round(v, 5) for v in o[3:6]],
+                              getattr(self.n, "js_full", None)])
+            json.dump(trace, open(os.path.join(self.out, "swing_kick_trace.json"), "w"))
         d, _, _ = wrist_frame(self.n)
         o = model_pose(self.target)
         self.swing_log.append([round(self.n.sim, 3), None if o is None else round(max(abs(o[3]), abs(o[4])), 4),

@@ -1,4 +1,4 @@
-"""INC-2026-12-23-05 (S7 m01 run 2): the can was put down while swinging and tipped over. Flag put_down_settle: wait
+"""S7 m01 run 2 (no incident: the signal is NOT valid in Gazebo, see skyfetch_core/settle.py): the can was put down while swinging and tipped over. Flag put_down_settle: wait
 until the wrist-camera swing signal settles (config fetch_chain settle_*) before the slow descent and release."""
 import math
 

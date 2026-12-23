@@ -82,7 +82,7 @@ if [ "$go" = go ]; then
     UGV_UNKNOWN_BLOCKED=${CHAIN_UNKNOWN_BLOCKED:-true} UGV_LIDAR_GUARD=${CHAIN_LIDAR_GUARD:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
     CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${CHAIN_HELD_FINGERS_FIRST:-true} \
     WRIST_YAW_SQUARE=${CHAIN_WRIST_YAW_SQUARE:-true} GRIP_REGRASP=${CHAIN_GRIP_REGRASP:-true} \
-    HANDOFF_OWN_POSITION=${CHAIN_HANDOFF_OWN_POSITION:-true} PUT_DOWN_SETTLE=${CHAIN_PUT_DOWN_SETTLE:-true} \
+    HANDOFF_OWN_POSITION=${CHAIN_HANDOFF_OWN_POSITION:-true} PUT_DOWN_SETTLE=${CHAIN_PUT_DOWN_SETTLE:-false} \
     timeout $HEX_TIMEOUT_S scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   if [ ! -s "$out/hexapod/hexapod.json" ]; then            # reliability pass: the run always ends with a result

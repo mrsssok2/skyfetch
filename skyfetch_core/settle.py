@@ -1,5 +1,7 @@
-"""Put-down settle (flag put_down_settle, INC-2026-12-23-05: S7 m01 run 2, the can swung 0.57 rad in the grip when the
-walk ended, was put down tilted and tipped onto its side).
+"""Put-down settle (flag put_down_settle; S7 m01 run 2: the can swung 0.57 rad in the grip when the walk ended, was put
+down tilted and tipped onto its side). STATUS 2026-12-23: the signal below is SHOWN NOT TO WORK in Gazebo (dev kick
+runs: the can fills the whole ROI -> centroid fixed, "settled" while the true tilt was 0.07-0.12 rad; the extinguisher's
+0.17 -> 0.05 rad was not seen either). Kept for the record; NOT forced on anywhere. No incident until a working fix.
 
 The robot's own signal: in the carry pose the held object fills the centre of the wrist depth image with pixels that
 have no depth (too close: held_check BLANK). The camera is rigid with the gripper, so when the object swings in the
