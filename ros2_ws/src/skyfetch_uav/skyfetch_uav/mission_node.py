@@ -79,6 +79,8 @@ class MissionNode(Node):
         self.declare_parameter("people_input", False)                # user 2026-12-22: /skyfetch/people (ground truth)
         self.declare_parameter("expect_people", 0)                   # people spawned: no start until all are reported
         self.declare_parameter("landing_rate_guard", False)          # INC-2026-12-22-12
+        self.declare_parameter("demo_detector_frames", False)        # DEMO ONLY (README film): inset frames
+        self.declare_parameter("demo_dir", "")
         for k in NEW_DRONE_FLAGS:                                    # S7 exam fixes (user 2026-12-23)
             self.declare_parameter(k, False)
         # S7 safety harness (user 2026-12-22): run ONE safety case (skyfetch_core.safety_case) instead of a mission
@@ -195,7 +197,8 @@ class MissionNode(Node):
                 self.lt.infer(s0, time.perf_counter() - w0)
                 return out
             self.det_worker = perception.DetectorWorker(run, nice=10 if self.overrides["detector_low_priority"] else None,
-                                                        skip=self.overrides["diag_skip_inference"])
+                                                        skip=self.overrides["diag_skip_inference"],
+                                                        sink=self._demo_sink())
             self.create_subscription(Image, "/uav/camera/image", self.on_image, 2)
         if self.overrides["yolo_detector"] or self.overrides["low_obstacle_layer"]:
             self.create_subscription(Image, "/uav/camera/depth_image", self.on_depth, 2)
@@ -204,6 +207,16 @@ class MissionNode(Node):
         self._mission_dt = 0.0
         self.create_timer(self.dt, self.tick)
         self.create_timer(1.0 / self.cfg["camera"]["rate_hz"], self.on_camera_timer)
+
+    def _demo_sink(self):
+        """flag demo_detector_frames (DEMO ONLY): a frame writer for the film inset, else None."""
+        if not bool(self.get_parameter("demo_detector_frames").value):
+            return None
+        d = self.get_parameter("demo_dir").value
+        if not d:
+            raise RuntimeError("demo_detector_frames needs demo_dir")
+        self.get_logger().info(f"demo_detector_frames: saving detector frames to {d}")
+        return perception.FrameSink(d)
 
     # ---- inputs -------------------------------------------------------------------------------------------------
     def on_clock(self, m):

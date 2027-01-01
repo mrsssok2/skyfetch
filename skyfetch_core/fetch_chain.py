@@ -226,7 +226,8 @@ class Chain:
         now, w = self.p.now(), time.time()
         if self._ph is not None:
             n, t0, w0 = self._ph
-            self.rec["phases"].append({"phase": n, "sim_s": round(now - t0, 2), "wall_s": round(w - w0, 2)})
+            self.rec["phases"].append({"phase": n, "start_s": round(t0, 2), "sim_s": round(now - t0, 2),   # start_s: film labels
+                                      "wall_s": round(w - w0, 2)})
         self._ph = (name, now, w) if name else None
 
     def _ev(self, kind, detail=""):

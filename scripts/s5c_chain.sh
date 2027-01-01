@@ -6,6 +6,8 @@
 # The shared lock is held for BOTH phases (the inner scripts see GPU_LOCK_OWNER_PID and do not re-acquire).
 #   scripts/s5c_chain.sh SCENARIO_ID [DEV_YAML]       -> results/s5c/<id>_<ts>/{drone,hexapod,chain_report.json}
 #   DRONE_ONLY=true: stop after the drone phase (its run_report.json)
+#   DEMO_FILM=true DEMO_DET_FRAMES=true (flags demo_film / demo_detector_frames, DEMO ONLY): film frames in drone/film,
+#   hexapod/film, detector frames in drone/film_det (README film, tools/demo_film)
 #   CHAIN_YOLO=false CHAIN_LOW_OBST=false: camera off (geometric target camera, S3 style; diagnostic run C)
 #   Forced on since 2026-12-21 (user; held-out procedure design.md §12.20): detector_stop_on_return (drone),
 #   ugv_wrist_yaw + held_check_per_class (hexapod); 2026-12-22 (user, after d5): explore_until_hexapod_path (drone),
@@ -45,6 +47,7 @@ OUT=$out/drone SCENARIO=$out/scenario.yaml YOLO=${CHAIN_YOLO:-true} LOW_OBST=${C
   SLAM_MAPPING_ONLY=true UGV_HOME=true VISION_HEADING=true YAW_CAP=true DET_STOP_RETURN=${CHAIN_DET_STOP_RETURN:-true} \
   DRONE_FLAGS=${CHAIN_DRONE_FLAGS-"confirm_class_vote abort_lands search_blocked_reason explore_stall_blacklist"} \
   SIM_CPU_PINNING=${CHAIN_CPU_PINNING:-false} SLOW_LANDING=${CHAIN_SLOW_LANDING:-true} LAND_GUARD=${CHAIN_LAND_GUARD:-true} UNTIL_HEX_PATH=${CHAIN_UNTIL_HEX_PATH:-true} KEEPOUT_EXACT=${CHAIN_KEEPOUT_EXACT:-true} PEOPLE_INPUT=${CHAIN_PEOPLE_INPUT:-true} \
+  DEMO_FILM=${DEMO_FILM:-false} DEMO_DET_FRAMES=${DEMO_DET_FRAMES:-false} \
   scripts/s3_run.sh explore > "$out/drone.log" 2>&1
 rc1=$?
 set -e
@@ -83,7 +86,7 @@ if [ "$go" = go ]; then
     CARRY_SMOOTH=${CHAIN_CARRY_SMOOTH:-false} HELD_FINGERS_FIRST=${CHAIN_HELD_FINGERS_FIRST:-true} \
     WRIST_YAW_SQUARE=${CHAIN_WRIST_YAW_SQUARE:-true} GRIP_REGRASP=${CHAIN_GRIP_REGRASP:-true} \
     HANDOFF_OWN_POSITION=${CHAIN_HANDOFF_OWN_POSITION:-true} PUT_DOWN_SETTLE=${CHAIN_PUT_DOWN_SETTLE:-false} \
-    timeout $HEX_TIMEOUT_S scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
+    DEMO_FILM=${DEMO_FILM:-false} timeout $HEX_TIMEOUT_S scripts/s5c_hexapod.sh "$out/drone" "$out/hexapod" > "$out/hexapod.log" 2>&1
   rc2=$?
   if [ ! -s "$out/hexapod/hexapod.json" ]; then            # reliability pass: the run always ends with a result
     mkdir -p "$out/hexapod"

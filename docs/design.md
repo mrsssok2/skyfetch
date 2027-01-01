@@ -399,3 +399,11 @@ Each stage gets its own plan, approved by the user, before it is built.
     signal was found: the wrist-camera blank-region signal (`put_down_settle`, default OFF, code kept) is blind in
     Gazebo (saturated for the can, "settled" at a true tilt of 0.07-0.12 rad); joint states were not judged.
     Open bug R16 (explorer "no reachable goal" beside an open door) is documented, not fixed.
+25. **README demo film on a rented Vast box (user 2027-01-01).** One DEV run of d1 (never a held-out / regression
+    suite), recorded from Gazebo's own render by a render-only follow camera (flags `demo_film`, `demo_detector_frames`,
+    `box_native_exec`, default OFF; `tools/demo_film/`). **Named exception to rule 4's ≤ 320x240: the film camera only
+    renders 1280x720** (every robot sensor unchanged). Set up on the box from public `ros:jazzy-ros-base` (no 14 GB image
+    push); hard limit $1.20 (box self-destroy clock + credit guard); results and frames copied home every minute, the
+    box deleted only after everything is home and checked (or when the limit forces it). The approach to the object is
+    teleport steps (§12.19) and the film says so on screen; only the carry walks. The film is a chosen dev success,
+    every try is listed in its results note; it is not an exam result.

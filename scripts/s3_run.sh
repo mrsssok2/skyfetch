@@ -36,12 +36,19 @@ PARAMS=$(python3 -c "import yaml,sys; p=yaml.safe_load(open(sys.argv[1]))['param
 
 cleanup() {
   kill "${sampler:-}" "${psamp:-}" "${hostmon:-}" "${gpus:-}" 2>/dev/null || true
+  if [ "${BOX_NATIVE:-false}" = true ]; then native_cleanup; return; fi   # flag box_native_exec
   docker logs "$NAME" > "$out/container.log" 2>&1 || true
   docker stop -t 5 "$NAME" > /dev/null 2>&1 || true            # only the container this script started
   docker rm "$NAME" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
+if [ "${BOX_NATIVE:-false}" = true ]; then                     # flag box_native_exec: rented box, no Docker
+  source scripts/lib_native.sh; NATIVE_PGIDS=$out/native_pgids.txt; : > "$NATIVE_PGIDS"; NAME=""
+  native_env ROS_DOMAIN_ID=7 GZ_PARTITION=skyfetch_s3 \
+    GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models:/opt/px4/Tools/simulation/gz/worlds
+  echo "native execution (box_native_exec)"
+else
 docker run -d --name "$NAME" --init --memory 6g --network none \
   --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e GALLIUM_DRIVER=d3d12 -e MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA \
   -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
@@ -49,9 +56,11 @@ docker run -d --name "$NAME" --init --memory 6g --network none \
   -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models:/opt/px4/Tools/simulation/gz/worlds \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
 echo "container $NAME started"
+fi
 scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
 scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!   # host log (user 2026-12-21: d2 freeze)
-( while true; do docker exec "$NAME" ps -eo rss=,comm= 2>/dev/null | sort -rn | head -10 | \
+PSX="docker exec $NAME"; [ "${BOX_NATIVE:-false}" = true ] && PSX=""
+( while true; do $PSX ps -eo rss=,comm= 2>/dev/null | sort -rn | head -10 | \
     awk -v t="$(date +%s)" '{printf "%s\t%s\t%s\n", t, $2, $1}' >> "$out/procs.tsv"; sleep 5; done ) & psamp=$!
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader,nounits 2>/dev/null \
     | awk -v t="$(date +%s)" '{print t", "$0}' >> "$out/gpu.csv"; sleep 5; done ) & gpus=$!
@@ -61,8 +70,10 @@ scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!   # host log (user 2026-1
 SIM_CPUS=${SIM_CPUS:-0-5}; NODE_CPUS=${NODE_CPUS:-6-11}
 PIN_SIM=""; PIN_NODE=""
 if [ "${SIM_CPU_PINNING:-false}" = true ]; then PIN_SIM="taskset -c $SIM_CPUS"; PIN_NODE="taskset -c $NODE_CPUS"; fi
+if [ "${BOX_NATIVE:-false}" != true ]; then                    # native: dx / dxd from scripts/lib_native.sh
 dx() { docker exec "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
 dxd() { docker exec -d "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
+fi
 WS="cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash"
 
 dx "cd /home/ubuntu/skyfetch/ros2_ws && colcon build --packages-select skyfetch_uav skyfetch_bringup > $cin/colcon.log 2>&1" \
@@ -129,6 +140,19 @@ if [ "${UGV_HOME:-false}" = true ]; then
       >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn hexapod_proxy failed"; exit 8; }
   TARGET_ARGS="${TARGET_ARGS:-} -p ugv_at_home:=true"
 fi
+# flag demo_film (DEMO ONLY, README film): render-only follow camera (no visual / collision) + its bridge, recorder and
+# cameraman; nothing the mission reads
+if [ "${DEMO_FILM:-false}" = true ]; then
+  dx "gz service -s /world/$WORLD/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+      --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/film_camera/model.sdf\" name: \"film_camera\" pose: {position: {x: 1.0, y: -0.4, z: 4.2}}'" \
+      >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn film_camera failed"; exit 8; }
+  dxd "ros2 run ros_gz_bridge parameter_bridge /film/image@sensor_msgs/msg/Image[gz.msgs.Image /world/$WORLD/set_pose@ros_gz_interfaces/srv/SetEntityPose > $cin/bridge_film.log 2>&1"
+  dxd "$WS && ros2 run skyfetch_uav film_recorder --ros-args -p out:=$cin/film > $cin/film_recorder.log 2>&1"
+  dxd "$WS && ros2 run skyfetch_uav film_cameraman --ros-args -p world:=$WORLD -p odom_topic:=/uav/gt_odom -p start_x:=1.0 -p start_y:=1.0 > $cin/film_cameraman.log 2>&1"
+  echo "demo_film: film camera spawned"
+fi
+DEMO_ARGS=""
+[ "${DEMO_DET_FRAMES:-false}" = true ] && DEMO_ARGS="-p demo_detector_frames:=true -p demo_dir:=$cin/film_det"   # flag demo_detector_frames
 dxd "$PIN_SIM ros2 run ros_gz_bridge parameter_bridge /world/$WORLD/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /uav/gt_odom@nav_msgs/msg/Odometry[gz.msgs.Odometry \
      /skyfetch_lab/wall_contacts@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts \
@@ -212,7 +236,7 @@ else
      -p detector_low_priority:=${DET_LOWPRIO:-false} -p detector_stop_on_return:=${DET_STOP_RETURN:-false} \
      -p explore_until_hexapod_path:=${UNTIL_HEX_PATH:-false} -p keepout_exact_check:=${KEEPOUT_EXACT:-false} -p people_input:=${PEOPLE_INPUT:-false} -p landing_rate_guard:=${LAND_GUARD:-false} -p expect_people:=$EXPECT_PEOPLE \
      -p diag_skip_inference:=${DIAG_SKIP_INFER:-false} $(for f in ${DRONE_FLAGS:-}; do printf -- '-p %s:=true ' $f; done) \
-     ${DEV_WALL_TIMEOUT_S:+-p wall_timeout_s:=$DEV_WALL_TIMEOUT_S} ${DEV_EXPLORE_MAX_S:+-p dev_explore_max_s:=$DEV_EXPLORE_MAX_S} $TARGET_ARGS" \
+     ${DEV_WALL_TIMEOUT_S:+-p wall_timeout_s:=$DEV_WALL_TIMEOUT_S} ${DEV_EXPLORE_MAX_S:+-p dev_explore_max_s:=$DEV_EXPLORE_MAX_S} $TARGET_ARGS $DEMO_ARGS" \
     > "$out/run.log" 2>&1
   rc=$?
   if quiet; then echo "RESULT written to explore.json (held-out: not printed)"; else grep -a "RESULT" "$out/run.log" | tail -1 | cut -c1-3000; fi

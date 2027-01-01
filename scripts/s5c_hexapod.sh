@@ -17,23 +17,33 @@ cin=/home/ubuntu/skyfetch/$out
 din=/home/ubuntu/skyfetch/$DRONE
 cleanup() {
   kill "${sampler:-}" "${psamp:-}" "${hostmon:-}" 2>/dev/null || true
+  if [ "${BOX_NATIVE:-false}" = true ]; then native_cleanup; return; fi   # flag box_native_exec
   docker logs "$NAME" > "$out/container.log" 2>&1 || true
   docker stop -t 5 "$NAME" > /dev/null 2>&1 || true            # only the container this script started
   docker rm "$NAME" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
+if [ "${BOX_NATIVE:-false}" = true ]; then                     # flag box_native_exec: rented box, no Docker
+  source scripts/lib_native.sh; NATIVE_PGIDS=$out/native_pgids.txt; : > "$NATIVE_PGIDS"; NAME=""
+  native_env ROS_DOMAIN_ID=11 GZ_PARTITION=skyfetch_s5c \
+    GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models
+else
 docker run -d --name "$NAME" --init --memory 6g --network none \
   --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e GALLIUM_DRIVER=d3d12 -e MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA \
   -e LD_LIBRARY_PATH=/usr/lib/wsl/lib \
   -e ROS_DOMAIN_ID=11 -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e GZ_PARTITION=skyfetch_s5c \
   -e GZ_SIM_RESOURCE_PATH=/home/ubuntu/skyfetch/sim/models:/home/ubuntu/skyfetch/sim/models/objects:/opt/px4/Tools/simulation/gz/models \
   -v "$REPO":/home/ubuntu/skyfetch "$IMAGE" sleep infinity > /dev/null
+fi
 scripts/lib_measure.sh "$out/ram.tsv" 2 "$NAME" & sampler=$!
 scripts/host_monitor.sh "$out/host.tsv" 5 & hostmon=$!   # host log (user 2026-12-21: d2 freeze)
-( while true; do docker exec "$NAME" ps -eo rss=,comm= 2>/dev/null | sort -rn | head -8 | \
+PSX="docker exec $NAME"; [ "${BOX_NATIVE:-false}" = true ] && PSX=""
+( while true; do $PSX ps -eo rss=,comm= 2>/dev/null | sort -rn | head -8 | \
     awk -v t="$(date +%s)" '{printf "%s\t%s\t%s\n", t, $2, $1}' >> "$out/procs.tsv"; sleep 5; done ) & psamp=$!
+if [ "${BOX_NATIVE:-false}" != true ]; then                    # native: dx / dxd from scripts/lib_native.sh
 dx() { docker exec "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
 dxd() { docker exec -d "$NAME" /skyfetch_entrypoint.sh bash -c "$*"; }
+fi
 dx "bash /home/ubuntu/skyfetch/scripts/s2_spawn_hexapod.sh $cin build" || { echo "workspace build failed"; exit 4; }
 t0=$(date +%s)
 dxd "source /opt/px4/build/px4_sitl_default/rootfs/gz_env.sh && gz sim -s -r --headless-rendering \
@@ -64,6 +74,15 @@ print(f'x: {sr*cp*cy-cr*sp*sy}, y: {cr*sp*cy+sr*cp*sy}, z: {cr*cp*sy-sr*sp*cy}, 
 done < "$out/spawn.tsv"
 if [ "${HELDOUT:-false}" = true ]; then echo "spawned: $(wc -l < "$out/spawn.tsv") models (held-out: details hidden)"   # INC-2026-12-23-07
 else echo "spawned: $(cut -f1,3,4 "$out/spawn.tsv" | tr '\t\n' ' ;')"; fi
+if [ "${DEMO_FILM:-false}" = true ]; then                       # flag demo_film (DEMO ONLY): as in s3_run.sh
+  dx "gz service -s /world/skyfetch_lab/create --reqtype gz.msgs.EntityFactory --reptype gz.msgs.Boolean --timeout 10000 \
+      --req 'sdf_filename: \"/home/ubuntu/skyfetch/sim/models/film_camera/model.sdf\" name: \"film_camera\" pose: {position: {x: 1.0, y: 1.6, z: 4.2}}'" \
+      >> "$out/spawn_objects.txt" 2>&1 || { echo "spawn film_camera failed"; exit 8; }
+  dxd "ros2 run ros_gz_bridge parameter_bridge /film/image@sensor_msgs/msg/Image[gz.msgs.Image /world/skyfetch_lab/set_pose@ros_gz_interfaces/srv/SetEntityPose > $cin/bridge_film.log 2>&1"
+  dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && ros2 run skyfetch_uav film_recorder --ros-args -p out:=$cin/film > $cin/film_recorder.log 2>&1"
+  dxd "cd /home/ubuntu/skyfetch/ros2_ws && source install/setup.bash && ros2 run skyfetch_uav film_cameraman --ros-args -p odom_topic:=/odom/ground_truth -p start_x:=1.0 -p start_y:=3.0 > $cin/film_cameraman.log 2>&1"
+  echo "demo_film: film camera spawned"
+fi
 dxd "ros2 run ros_gz_bridge parameter_bridge /world/skyfetch_lab/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock \
      /wrist_camera/depth_image@sensor_msgs/msg/Image[gz.msgs.Image /wrist_camera/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo \
      /wrist_camera/trigger@std_msgs/msg/Bool]gz.msgs.Boolean \

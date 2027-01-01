@@ -2,16 +2,33 @@
 
 An air-ground robot team, **in simulation only** (Gazebo Harmonic + PX4 SITL v1.17.0 + ROS 2 Jazzy):
 
+<img src="docs/media/demo_film.gif" alt="Demo film: the drone takes off, explores and finds the yellow can; the hexapod grasps it and carries it home" width="640">
+
+*Gazebo + PX4 SITL, dev scenario d1, not an exam.* The real Gazebo render of one chosen dev run (FETCHED, n = 1), from a
+render-only follow camera; inset: the drone camera with the detector's own boxes. Two Gazebo runs (drone phase, then
+hexapod phase: the phase split); the trip to the object is teleport steps, only the carry home walks. The GIF plays at
+4x sim speed (2x in the film, written on screen, plus 2x). The MP4 is not in git. Every try and its cost:
+[docs/results/2027-01-01_demo_film.md](docs/results/2027-01-01_demo_film.md).
+
+![Top-down log replay of a dev run](docs/media/demo.gif)
+
+*Second picture: a top-down replay drawn from the logs of one dev run (`scripts/demo_gif.py`), not a screen capture.*
+
 1. A PX4 **x500 drone** takes off, explores an indoor 4-room lab, builds a map and looks for the asked object with
    its camera (YOLO, onnxruntime, our own decoder).
+
+   <img src="docs/media/film_takeoff.jpg" alt="The drone lifting off its pad" width="400"> <img src="docs/media/film_yolo.jpg" alt="Drone camera frame with detector boxes" width="300">
+
+   *Gazebo + PX4 SITL, dev scenario d1, not an exam. Left: lift-off (true height 0.5 m). Right: the drone camera with
+   the detector's own boxes: the yellow can (0.89) and two false "traffic_cone" boxes on the wall.*
 2. It hands the object's position and its map to the **Gurdy hexapod** (gurdy2 walking policy + gurdy3 arm).
-3. The drone lands on its pad; the hexapod walks out, grasps the object with a wrist-camera visual servo, carries it
-   home and puts it down.
+3. The drone lands on its pad; the hexapod goes out (teleport steps), grasps the object with a wrist-camera visual
+   servo, walks it home and puts it down.
 
-![demo](docs/media/demo.gif)
+   <img src="docs/media/film_grasp.jpg" alt="The hexapod grasping the can" width="350"> <img src="docs/media/film_carry.jpg" alt="The hexapod carrying the can home" width="350">
 
-*The GIF is a top-down replay drawn from the logs of one dev run (`scripts/demo_gif.py`), not a screen capture: the
-runs are headless.*
+   *Gazebo + PX4 SITL, dev scenario d1, not an exam. Left: the grasp. Right: carrying the can home (real walking,
+   gurdy2's RL policy); the green disc is home.*
 
 ## Architecture
 

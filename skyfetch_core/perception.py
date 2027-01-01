@@ -132,11 +132,13 @@ class DetectorWorker:
     1.0 s COM_OF_LOSS_T). submit() never blocks and keeps only the newest pending frame; poll() returns finished frames
     {t, pose, rows, ms} for the caller's thread (the mission is only touched there)."""
 
-    def __init__(self, detector, nice: int | None = None, skip: bool = False):
+    def __init__(self, detector, nice: int | None = None, skip: bool = False, sink=None):
         """nice: flag detector_low_priority (the inference thread lowers its OWN priority by this; Linux per-thread
-        nice). skip: DIAGNOSTIC switch diag_skip_inference (frames flow, the detector is never called)."""
+        nice). skip: DIAGNOSTIC switch diag_skip_inference (frames flow, the detector is never called).
+        sink: flag demo_detector_frames (DEMO ONLY): called in this thread as sink(t, rgb, rows) after each frame."""
         import threading
         self.det = detector
+        self.sink = sink
         self.nice, self.skip = nice, skip
         self._lock = threading.Lock()
         self._wake = threading.Event()
@@ -184,5 +186,30 @@ class DetectorWorker:
                 rows = frame_detections(rgb, depth, dets)
             res = {"t": t, "pose": pose, "rows": rows, "ms": round(1000 * (time.perf_counter() - t0), 1),
                    "skipped": self.skip}
+            if self.sink is not None:
+                try:
+                    self.sink(t, rgb, rows)
+                except Exception:          # a demo writer never breaks detection
+                    pass
             with self._lock:
                 self._done.append(res)
+
+
+class FrameSink:
+    """flag demo_detector_frames (DEMO ONLY, README film): each detector input frame as <dir>/det_<t>.jpg + one jsonl
+    line with the detector's own boxes. Never read by the mission."""
+
+    def __init__(self, out_dir: str):
+        from pathlib import Path
+        self.dir = Path(out_dir)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.log = open(self.dir / "detections.jsonl", "a", buffering=1)
+
+    def __call__(self, t, rgb, rows) -> None:
+        from PIL import Image
+        name = f"det_{t:010.3f}.jpg"
+        Image.fromarray(rgb).save(self.dir / name, quality=90)
+        boxes = [{"box": [round(float(v), 1) for v in r["box"]], "name": r["name"], "colour": r["colour"],
+                  "score": round(float(r["score"]), 3)} for r in rows]
+        import json
+        self.log.write(json.dumps({"t": round(float(t), 3), "file": name, "boxes": boxes}) + "\n")

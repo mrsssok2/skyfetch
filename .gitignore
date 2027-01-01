@@ -34,3 +34,5 @@ rosbags/
 *.ulg
 *.npy
 *.npz
+# README film (user 2027-01-01): the MP4 stays out of git; docs/media keeps only the GIF + JPG stills the README shows
+*.mp4
